@@ -266,17 +266,26 @@ public sealed class TalonApiClient
         return await r.Content.ReadFromJsonAsync<List<TimelineItem>>(cancellationToken: ct);
     }
 
-    public async Task<IReadOnlyList<PriorityNotification>?> GetPriorityNotificationsAsync(int take = 8, CancellationToken ct = default)
+    public async Task<IReadOnlyList<PriorityNotification>?> GetPriorityNotificationsAsync(CancellationToken ct = default)
     {
         var c = Authenticated();
         if (c is null) return null;
-        var r = await c.GetAsync($"api/threatlogs/notifications?take={Math.Max(1, take)}", ct);
+        using var r = await c.GetAsync("api/threatlogs/notifications", ct);
         if (!r.IsSuccessStatusCode)
         {
             if (await AuthFailedAsync(r)) throw new InvalidOperationException("Your session is no longer valid. Please log in again.");
             throw new HttpRequestException($"Priority notification API returned {(int)r.StatusCode} ({r.StatusCode}).", null, r.StatusCode);
         }
         return await r.Content.ReadFromJsonAsync<List<PriorityNotification>>(cancellationToken: ct);
+    }
+
+    public async Task<bool> MarkPriorityNotificationReadAsync(PriorityNotification notification, CancellationToken ct = default)
+    {
+        var c = Authenticated();
+        if (c is null) return false;
+        using var r = await c.PostAsync($"api/threatlogs/notifications/{Uri.EscapeDataString(notification.RecordType)}/{notification.Id:D}/read", null, ct);
+        if (!r.IsSuccessStatusCode) await AuthFailedAsync(r);
+        return r.IsSuccessStatusCode;
     }
 
     private void SetActiveTenantHeader(HttpClient client)
@@ -335,7 +344,7 @@ public sealed class TalonApiClient
     public sealed record MemberView(string UserName, string Role, bool IsActive, Guid TenantId);
     public sealed record LoginResponse(string AccessToken, Guid TenantId, string TenantName, string Role, bool IsPlatformAdmin, string? Hostname = null, Guid SiteTenantId = default);
     public sealed record TimelineItem(Guid Id, string RecordType, DateTime OccurredAt, string EventType, string? SourceIp, string CountryCode, string HttpMethod, int? StatusCode, string RequestPath, int Severity, int? HitCount, string? Details);
-    public sealed record PriorityNotification(Guid TenantId, string TenantName, string RecordType, string EventType, int Severity, string? SourceIp, string RequestPath, string Details, DateTime OccurredAt);
+    public sealed record PriorityNotification(Guid Id, Guid TenantId, string TenantName, string RecordType, string EventType, int Severity, string? SourceIp, string RequestPath, string Details, DateTime OccurredAt, bool IsRead);
     public sealed record ThreatLogView(Guid Id, string SourceIp, string RequestPath, string AttackType, int Severity, int HitCount, DateTime FirstSeenAt, DateTime LastSeenAt, string CountryCode);
     public sealed record AuditEventView(Guid Id, string EventType, string Category, string? SourceIp, string CountryCode, string HttpMethod, string RequestPath, int? StatusCode, int Severity, DateTime OccurredAt, string Details);
     public sealed record CartResult(string Message, string Ip, Guid? TenantId);

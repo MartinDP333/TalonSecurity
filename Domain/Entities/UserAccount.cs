@@ -13,6 +13,13 @@ public class UserAccount : BaseEntity
 
     private UserAccount() { }
 
+    public void SetPasswordHash(string passwordHash)
+    {
+        PasswordHash = !string.IsNullOrWhiteSpace(passwordHash)
+            ? passwordHash
+            : throw new ArgumentException("Password hash is required.", nameof(passwordHash));
+    }
+
     public UserAccount(string userName, string passwordHash, bool isPlatformAdmin = false)
     {
         UserName = !string.IsNullOrWhiteSpace(userName) ? userName : throw new ArgumentException("Username is required.", nameof(userName));

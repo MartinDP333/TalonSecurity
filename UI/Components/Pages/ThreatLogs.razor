@@ -2,6 +2,8 @@
 @rendermode InteractiveServer
 @inject UI.Services.TalonApiClient Api
 @inject NavigationManager Navigation
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
 
 <h1>Threats & security audit</h1>
 @if (!Api.IsLoggedIn)
@@ -45,7 +47,7 @@ else
             <tbody>
             @foreach (var item in timeline)
             {
-                <tr>
+                <tr id="event-@item.Id" class="@(item.Id == selectedEventId ? "table-warning" : null)">
                     <td>@item.OccurredAt.ToLocalTime()</td>
                     <td><span class="badge bg-secondary">@item.RecordType</span></td>
                     <td><span class="badge @SeverityClass(item.Severity)">@SeverityName(item.Severity)</span></td>
@@ -68,6 +70,11 @@ else
     private string selectedFilter = "all";
     private IReadOnlyList<UI.Services.TalonApiClient.TimelineItem> timeline = Array.Empty<UI.Services.TalonApiClient.TimelineItem>();
     private bool restored;
+    private Guid? selectedEventId;
+    [SupplyParameterFromQuery(Name = "type")]
+    public string? AlertType { get; set; }
+    [SupplyParameterFromQuery(Name = "eventId")]
+    public Guid? EventId { get; set; }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -75,7 +82,11 @@ else
         restored = true;
         await Api.RestoreAuthAsync();
         if (!Api.IsLoggedIn) { loading = false; Navigation.NavigateTo("/login"); return; }
+        if (AlertType is "threats" or "audit") selectedFilter = AlertType;
+        selectedEventId = EventId;
         await LoadAsync();
+        if (selectedEventId.HasValue)
+            await JS.InvokeVoidAsync("eval", $"document.getElementById('event-{selectedEventId.Value:D}')?.scrollIntoView({{behavior:'smooth',block:'center'}})");
     }
 
     private async Task LoadAsync()

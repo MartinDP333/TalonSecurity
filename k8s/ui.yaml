@@ -22,7 +22,7 @@ spec:
         - containerPort: 8080
         env:
         - name: TalonApi__BaseUrl
-          value: "http://talon-api-service/"
+          value: "http://talon-waf-service/"
 ---
 apiVersion: v1
 kind: Service

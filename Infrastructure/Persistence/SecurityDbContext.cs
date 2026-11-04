@@ -27,6 +27,7 @@ public class SecurityDbContext : DbContext
     public DbSet<SimulationScenario> SimulationScenarios => Set<SimulationScenario>();
     public DbSet<TenantMembership> TenantMemberships => Set<TenantMembership>();
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<UserAlertReadState> UserAlertReadStates => Set<UserAlertReadState>();
     public DbSet<ProtectedSite> ProtectedSites => Set<ProtectedSite>();
     public DbSet<SecurityAuditEvent> SecurityAuditEvents => Set<SecurityAuditEvent>();
 
@@ -148,6 +149,14 @@ public class SecurityDbContext : DbContext
         modelBuilder.Entity<TenantMembership>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
         modelBuilder.Entity<ProtectedSite>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
         modelBuilder.Entity<SecurityAuditEvent>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
+
+        modelBuilder.Entity<UserAlertReadState>(entity =>
+        {
+            entity.HasKey(x => new { x.UserAccountId, x.RecordType, x.RecordId });
+            entity.Property(x => x.RecordType).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.ReadAt).IsRequired();
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => x.UserAccountId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         modelBuilder.Entity<SecurityAuditEvent>(e =>
         {

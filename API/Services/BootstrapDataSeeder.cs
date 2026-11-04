@@ -17,6 +17,7 @@ public static class BootstrapDataSeeder
         var webshopUserPassword = configuration["Bootstrap:WebshopUserPassword"];
         var bankUserPassword = configuration["Bootstrap:BankUserPassword"];
         var passwords = new[] { platformAdminPassword, webshopUserPassword, bankUserPassword };
+        var resetExistingPasswords = configuration.GetValue<bool>("Bootstrap:ResetExistingPasswords");
 
         if (passwords.All(string.IsNullOrWhiteSpace))
         {
@@ -48,9 +49,9 @@ public static class BootstrapDataSeeder
         var alpha = await GetOrCreateTenantAsync(db, AlphaTenantId, "Talon Security Alpha", cancellationToken);
         var beta = await GetOrCreateTenantAsync(db, BetaTenantId, "Talon Security Beta", cancellationToken);
 
-        var platformAdmin = await GetOrCreateUserAsync(db, "platform-admin", platformAdminPassword!, isPlatformAdmin: true, cancellationToken);
-        var webshopUser = await GetOrCreateUserAsync(db, "webshop-user", webshopUserPassword!, isPlatformAdmin: false, cancellationToken);
-        var bankUser = await GetOrCreateUserAsync(db, "bank-user", bankUserPassword!, isPlatformAdmin: false, cancellationToken);
+        var platformAdmin = await GetOrCreateUserAsync(db, "platform-admin", platformAdminPassword!, true, resetExistingPasswords, cancellationToken);
+        var webshopUser = await GetOrCreateUserAsync(db, "webshop-user", webshopUserPassword!, false, resetExistingPasswords, cancellationToken);
+        var bankUser = await GetOrCreateUserAsync(db, "bank-user", bankUserPassword!, false, resetExistingPasswords, cancellationToken);
 
         await EnsureMembershipAsync(db, alpha, platformAdmin, "Admin", cancellationToken);
         await EnsureMembershipAsync(db, beta, platformAdmin, "Admin", cancellationToken);
@@ -80,11 +81,15 @@ public static class BootstrapDataSeeder
         return tenant;
     }
 
-    private static async Task<UserAccount> GetOrCreateUserAsync(SecurityDbContext db, string username, string password, bool isPlatformAdmin, CancellationToken ct)
+    private static async Task<UserAccount> GetOrCreateUserAsync(SecurityDbContext db, string username, string password, bool isPlatformAdmin, bool resetExistingPassword, CancellationToken ct)
     {
         var user = await db.UserAccounts.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.UserName == username, ct);
         if (user is not null)
+        {
+            if (resetExistingPassword)
+                user.SetPasswordHash(PasswordService.Hash(password));
             return user;
+        }
 
         user = new UserAccount(username, PasswordService.Hash(password), isPlatformAdmin);
         db.UserAccounts.Add(user);

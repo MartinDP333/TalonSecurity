@@ -1,10 +1,7 @@
-@using System.Text.Json
-@using Microsoft.JSInterop
 @inherits LayoutComponentBase
 @implements IDisposable
 @inject UI.Services.TalonApiClient Api
 @inject NavigationManager Navigation
-@inject IJSRuntime JS
 
 <nav class="navbar navbar-dark bg-dark">
     <div class="container">
@@ -12,50 +9,53 @@
         <div class="d-flex align-items-center gap-3">
             @if (authReady && Api.IsLoggedIn)
             {
-                <div class="dropdown">
-                    <button class="btn btn-sm btn-outline-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                        Alerts
-                        @if (UnreadCount > 0)
-                        {
-                            <span class="badge bg-warning text-dark ms-1">@UnreadCount</span>
-                        }
+                <div class="alerts-menu">
+                    <button class="btn btn-sm btn-outline-warning alerts-trigger" type="button" aria-haspopup="true" aria-expanded="@alertsOpen" @onclick="ToggleAlerts">
+                        <span aria-hidden="true">♢</span> Alerts
+                        @if (UnreadAlertCount > 0) { <span class="badge bg-warning text-dark ms-1">@UnreadAlertCount</span> }
                     </button>
-                    <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end" style="min-width: 30rem; max-width: 32rem;">
-                        @if (loadingNotifications)
-                        {
-                            <li><span class="dropdown-item-text text-muted">Loading alerts...</span></li>
-                        }
-                        else if (notifications.Count == 0)
-                        {
-                            <li><span class="dropdown-item-text text-muted">No recent high/critical threats or audit events.</span></li>
-                        }
-                        else
-                        {
-                            @foreach (var group in notifications.GroupBy(x => x.TenantName).OrderBy(x => x.Key))
-                            {
-                                <li><h6 class="dropdown-header text-warning">@group.Key <span class="badge bg-secondary ms-1">@group.Count(x => IsUnread(x)) unread</span></h6></li>
-                                @foreach (var alert in group.OrderByDescending(x => x.OccurredAt))
+                    @if (alertsOpen)
+                    {
+                        <section class="alerts-panel" aria-label="Security alerts">
+                            <header class="alerts-panel-header">
+                                <div><h2>Security alerts</h2><span>High and critical events across your tenants</span></div>
+                                <span class="alerts-total">@UnreadAlertCount unread</span>
+                            </header>
+                            <div class="alerts-list">
+                                @if (loadingAlerts)
                                 {
-                                    <li>
-                                        <button class="dropdown-item text-start @(IsUnread(alert) ? "fw-semibold" : "text-secondary")" type="button" @onclick="() => OpenNotificationAsync(alert)">
-                                            <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
-                                                <div class="small text-light">@alert.RecordType · @alert.EventType</div>
-                                                <div class="d-flex align-items-center gap-2">
-                                                    <span class="badge @SeverityClass(alert.Severity)">@SeverityName(alert.Severity)</span>
-                                                    @if (IsUnread(alert))
-                                                    {
-                                                        <span class="badge bg-primary">New</span>
-                                                    }
-                                                </div>
-                                            </div>
-                                            <div class="small text-truncate">@alert.Details</div>
-                                            <div class="small text-secondary">@alert.OccurredAt.ToLocalTime().ToString("g")</div>
-                                        </button>
-                                    </li>
+                                    <div class="alerts-empty">Loading alerts…</div>
                                 }
-                            }
-                        }
-                    </ul>
+                                else if (alertError is not null)
+                                {
+                                    <div class="alerts-empty">@alertError</div>
+                                }
+                                else if (alerts.Count == 0)
+                                {
+                                    <div class="alerts-empty">No recent high or critical alerts.</div>
+                                }
+                                else
+                                {
+                                    @foreach (var alert in alerts)
+                                    {
+                                        <button type="button" class="alert-preview alert-button @(alert.IsRead ? "is-read" : "is-unread")" @onclick="() => OpenAlertAsync(alert)">
+                                            <div class="alert-preview-top">
+                                                <span class="alert-kind">@alert.RecordType · @alert.TenantName</span>
+                                                <span class="d-flex align-items-center gap-2">
+                                                    <span class="alert-severity @(alert.Severity == 3 ? "critical" : "high")">@SeverityName(alert.Severity)</span>
+                                                    @if (!alert.IsRead) { <span class="badge bg-primary">New</span> }
+                                                </span>
+                                            </div>
+                                            <h3>@alert.EventType</h3>
+                                            <p>@alert.Details</p>
+                                            <div class="alert-preview-meta"><span>@(string.IsNullOrWhiteSpace(alert.SourceIp) ? "" : alert.SourceIp) @alert.RequestPath</span><time>@alert.OccurredAt.ToLocalTime().ToString("g")</time></div>
+                                        </button>
+                                    }
+                                }
+                            </div>
+                            <footer class="alerts-panel-footer">Click an alert to open its event in the tenant timeline</footer>
+                        </section>
+                    }
                 </div>
 
                 <span class="text-light">@Api.CurrentTenantName · site: @Api.ProtectedSiteHostname</span>
@@ -86,120 +86,117 @@
 </main>
 
 @code {
-    private const string ReadStateStorageKey = "talon-alerts-read";
     private bool authReady;
-    private bool loadingNotifications;
-    private IReadOnlyList<UI.Services.TalonApiClient.PriorityNotification> notifications = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
-    private HashSet<string> readNotifications = new();
+    private bool alertsOpen;
+    private bool loadingAlerts;
+    private string? alertError;
+    private IReadOnlyList<UI.Services.TalonApiClient.PriorityNotification> alerts = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
+    private int UnreadAlertCount => alerts.Count(x => !x.IsRead);
 
-    private int UnreadCount => notifications.Count(IsUnread);
-
-    protected override void OnInitialized()
-    {
-        Navigation.LocationChanged += HandleLocationChanged;
-    }
+    protected override void OnInitialized() => Navigation.LocationChanged += HandleLocationChanged;
 
     private async void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
     {
-        await RefreshAuthAndAlertsAsync();
+        alertsOpen = false;
+        await RefreshAuthAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
-        {
-            await RefreshAuthAndAlertsAsync();
-            authReady = true;
-            await InvokeAsync(StateHasChanged);
-        }
+        if (!firstRender) return;
+        await RefreshAuthAsync();
+        authReady = true;
+        await InvokeAsync(StateHasChanged);
     }
 
-    private async Task RefreshAuthAndAlertsAsync()
+    private async Task RefreshAuthAsync()
     {
         await Api.RestoreAuthAsync();
-        if (Api.IsLoggedIn)
+        if (!Api.IsLoggedIn)
         {
-            await Api.GetConnectedTenantsAsync();
-            await LoadReadStateAsync();
-            await LoadNotificationsAsync();
+            alerts = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
+            alertError = null;
             return;
         }
-
-        notifications = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
-        readNotifications = new HashSet<string>();
+        await LoadAlertsAsync();
     }
 
-    private async Task LoadReadStateAsync()
+    private async Task LoadAlertsAsync()
     {
-        var raw = await JS.InvokeAsync<string?>("localStorage.getItem", ReadStateStorageKey);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            readNotifications = new HashSet<string>();
-            return;
-        }
-
+        loadingAlerts = true;
+        alertError = null;
         try
         {
-            readNotifications = JsonSerializer.Deserialize<HashSet<string>>(raw) ?? new HashSet<string>();
+            alerts = await Api.GetPriorityNotificationsAsync() ?? Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
         }
-        catch
+        catch (Exception ex)
         {
-            readNotifications = new HashSet<string>();
-        }
-    }
-
-    private async Task PersistReadStateAsync()
-        => await JS.InvokeVoidAsync("localStorage.setItem", ReadStateStorageKey, JsonSerializer.Serialize(readNotifications));
-
-    private async Task LoadNotificationsAsync()
-    {
-        loadingNotifications = true;
-        try
-        {
-            notifications = await Api.GetPriorityNotificationsAsync(10) ?? Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
-        }
-        catch
-        {
-            notifications = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
+            alerts = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
+            alertError = Api.SessionExpired ? "Session expired. Please sign in again." : $"Could not load alerts ({ex.GetType().Name}).";
         }
         finally
         {
-            loadingNotifications = false;
+            loadingAlerts = false;
             await InvokeAsync(StateHasChanged);
         }
     }
 
-    private static string GetNotificationKey(UI.Services.TalonApiClient.PriorityNotification alert)
-        => $"{alert.TenantId}|{alert.RecordType}|{alert.EventType}|{alert.OccurredAt:O}|{alert.SourceIp ?? string.Empty}|{alert.RequestPath}";
-
-    private bool IsUnread(UI.Services.TalonApiClient.PriorityNotification alert)
-        => !readNotifications.Contains(GetNotificationKey(alert));
-
-    private async Task OpenNotificationAsync(UI.Services.TalonApiClient.PriorityNotification alert)
+    private async Task ToggleAlerts()
     {
-        var key = GetNotificationKey(alert);
-        if (!readNotifications.Contains(key))
+        alertsOpen = !alertsOpen;
+        if (alertsOpen) await LoadAlertsAsync();
+    }
+
+    private async Task OpenAlertAsync(UI.Services.TalonApiClient.PriorityNotification alert)
+    {
+        if (!alert.IsRead && await Api.MarkPriorityNotificationReadAsync(alert))
         {
-            readNotifications.Add(key);
-            await PersistReadStateAsync();
+            alerts = alerts.Select(x => x.Id == alert.Id && x.RecordType == alert.RecordType && x.TenantId == alert.TenantId
+                ? x with { IsRead = true }
+                : x).ToList();
         }
 
-        var currentTenantId = Api.CurrentTenantId;
-        if (!string.IsNullOrWhiteSpace(currentTenantId) && Guid.TryParse(currentTenantId, out var currentId) && alert.TenantId != currentId)
+        if (!string.Equals(Api.CurrentTenantId, alert.TenantId.ToString(), StringComparison.OrdinalIgnoreCase)
+            && await Api.SwitchTenantAsync(alert.TenantName) is null)
         {
-            await Api.SwitchTenantAsync(alert.TenantName);
+            alertError = $"Could not switch to tenant {alert.TenantName}.";
+            return;
         }
 
-        Navigation.NavigateTo("/threatlogs");
+        alertsOpen = false;
+        var filter = alert.RecordType == "ThreatLog" ? "threats" : "audit";
+        Navigation.NavigateTo($"/threatlogs?type={filter}&eventId={alert.Id:D}");
     }
 
     private static string SeverityName(int value) => value switch { 0 => "Low", 1 => "Medium", 2 => "High", 3 => "Critical", _ => value.ToString() };
-    private static string SeverityClass(int value) => value switch { 0 => "bg-secondary", 1 => "bg-info", 2 => "bg-warning text-dark", 3 => "bg-danger", _ => "bg-secondary" };
-
     private void GoHome() => Navigation.NavigateTo("/", replace: false);
 
-    public void Dispose()
-    {
-        Navigation.LocationChanged -= HandleLocationChanged;
-    }
+    public void Dispose() => Navigation.LocationChanged -= HandleLocationChanged;
 }
+
+<style>
+    .alerts-menu { position: relative; }
+    .alerts-trigger { white-space: nowrap; }
+    .alerts-panel { position: absolute; z-index: 1100; top: calc(100% + .75rem); right: 0; width: min(27rem, calc(100vw - 2rem)); overflow: hidden; color: #e8edf5; background: #111827; border: 1px solid #344054; border-radius: .85rem; box-shadow: 0 1rem 2.5rem rgba(0,0,0,.38); }
+    .alerts-panel-header { display:flex; justify-content:space-between; align-items:center; padding:1rem 1.1rem; border-bottom:1px solid #293548; }
+    .alerts-panel-header h2 { margin:0; font-size:1rem; font-weight:700; }
+    .alerts-panel-header div>span { color:#98a2b3; font-size:.78rem; }
+    .alerts-total { padding:.25rem .55rem; color:#facc15; background:#3b3214; border-radius:999px; font-size:.72rem; font-weight:700; }
+    .alerts-list { max-height:min(70vh,28rem); overflow-y:auto; padding:.45rem; }
+    .alert-preview { display:block; width:100%; padding:.8rem .75rem; color:inherit; text-align:left; background:transparent; border:0; border-bottom:1px solid #293548; }
+    .alert-button { cursor:pointer; }
+    .alert-button:hover { background:#1d2939; }
+    .alert-preview.is-unread { background:#182234; }
+    .alert-preview:last-child { border-bottom:0; }
+    .alert-preview-top,.alert-preview-meta { display:flex; justify-content:space-between; align-items:center; gap:.75rem; }
+    .alert-kind { color:#98a2b3; font-size:.65rem; font-weight:700; letter-spacing:.07em; }
+    .alert-severity { padding:.18rem .5rem; border-radius:999px; font-size:.68rem; font-weight:700; }
+    .alert-severity.critical { color:#fecaca; background:#7f1d1d; }
+    .alert-severity.high { color:#fde68a; background:#713f12; }
+    .alert-preview h3 { margin:.55rem 0 .2rem; color:#f8fafc; font-size:.9rem; font-weight:650; }
+    .alert-preview p { margin:0 0 .55rem; color:#c0c8d4; font-size:.78rem; line-height:1.4; }
+    .alert-preview-meta { color:#98a2b3; font-size:.7rem; }
+    .alerts-empty { padding:1.25rem .85rem; color:#c0c8d4; font-size:.85rem; text-align:center; }
+    .alerts-panel-footer { padding:.7rem 1rem; color:#98a2b3; background:#0b1220; border-top:1px solid #293548; font-size:.72rem; text-align:center; }
+    @@media (max-width:700px) { .alerts-panel { position:fixed; top:4.2rem; right:1rem; width:calc(100vw - 2rem); } }
+</style>
