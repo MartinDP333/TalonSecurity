@@ -368,3 +368,4 @@ secret.yaml
 
 # Geoip
 geoip/
+/build-push-ui.bat
