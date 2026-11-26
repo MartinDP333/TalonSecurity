@@ -40,6 +40,32 @@ public sealed class ThreatLogsController : ControllerBase
         return Ok(entries);
     }
 
+    [HttpGet("attack-types")]
+    public async Task<IActionResult> AttackTypes(CancellationToken cancellationToken)
+    {
+        if (_tenant.TenantId is not Guid tenantId || tenantId == Guid.Empty) return Forbid();
+        var values = await _db.ThreatLogs.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AttackType != "")
+            .Select(x => x.AttackType)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToListAsync(cancellationToken);
+        return Ok(values);
+    }
+
+    [HttpGet("request-paths")]
+    public async Task<IActionResult> RequestPaths(CancellationToken cancellationToken)
+    {
+        if (_tenant.TenantId is not Guid tenantId || tenantId == Guid.Empty) return Forbid();
+        var values = await _db.ThreatLogs.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.RequestPath != "")
+            .Select(x => x.RequestPath)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToListAsync(cancellationToken);
+        return Ok(values);
+    }
+
     [HttpGet("timeline")]
     public async Task<IActionResult> Timeline([FromQuery] string type = "all", [FromQuery] DateTime? since = null, CancellationToken cancellationToken = default)
     {

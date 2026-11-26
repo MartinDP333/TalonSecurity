@@ -28,6 +28,13 @@ public class ThreatLogService : IThreatLogService
         string rawPayload)
     {
         using var tenantScope = _currentTenant.UseTenant(tenantId);
+        var matchingRules = await _context.AlertRules
+            .Where(rule => rule.TenantId == tenantId && rule.IsEnabled)
+            .ToListAsync();
+
+        var matchedRules = matchingRules
+            .Where(rule => rule.Matches(attackType, requestPath, sourceIp, severity))
+            .ToList();
         var countryCode = _geoIp.LookupCountryCode(sourceIp);
         var existingLog = await _context.ThreatLogs
             .IgnoreQueryFilters()
@@ -35,13 +42,14 @@ public class ThreatLogService : IThreatLogService
                                    && t.RequestPath == requestPath
                                    && t.TenantId == tenantId);
 
-        if (existingLog is not null)
+        var threatLog = existingLog;
+        if (threatLog is not null)
         {
-            existingLog.RegisterNewHit();
+            threatLog.RegisterNewHit();
         }
         else
         {
-            var newLog = new ThreatLog(
+            threatLog = new ThreatLog(
                 tenantId: tenantId,
                 sourceIp: sourceIp,
                 requestPath: requestPath,
@@ -50,7 +58,19 @@ public class ThreatLogService : IThreatLogService
                 rawPayload: rawPayload,
                 countryCode: countryCode);
 
-            _context.ThreatLogs.Add(newLog);
+            _context.ThreatLogs.Add(threatLog);
+        }
+
+        if (existingLog is null)
+        {
+            var recipient = matchedRules
+                .Select(rule => rule.NotificationEmail)
+                .FirstOrDefault(email => !string.IsNullOrWhiteSpace(email));
+            if (recipient is not null)
+            {
+                var message = $"Threat detected: {attackType} ({severity}) from {sourceIp} at {requestPath}.";
+                _context.Notifications.Add(new Notification(tenantId, recipient, message, threatLog.Id));
+            }
         }
 
         await _context.SaveChangesAsync();

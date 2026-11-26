@@ -18,7 +18,6 @@ public class ThreatLog : BaseEntity, ITenantOwnedEntity
     public DateTime FirstSeenAt { get; private set; }
     public DateTime LastSeenAt { get; private set; }
 
-    // Navigation
     public Notification? Notification { get; private set; }
     public AutomatedResponseAction? ResponseAction { get; private set; }
 
@@ -43,5 +42,11 @@ public class ThreatLog : BaseEntity, ITenantOwnedEntity
     {
         HitCount++;
         LastSeenAt = DateTime.UtcNow;
+    }
+
+    public void PromoteSeverity(SeverityLevel severity)
+    {
+        if (severity > Severity)
+            Severity = severity;
     }
 }

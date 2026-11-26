@@ -30,6 +30,7 @@ public class SecurityDbContext : DbContext
     public DbSet<UserAlertReadState> UserAlertReadStates => Set<UserAlertReadState>();
     public DbSet<ProtectedSite> ProtectedSites => Set<ProtectedSite>();
     public DbSet<SecurityAuditEvent> SecurityAuditEvents => Set<SecurityAuditEvent>();
+    public DbSet<TenantApiKey> TenantApiKeys => Set<TenantApiKey>();
 
     public override int SaveChanges()
     {
@@ -100,7 +101,7 @@ public class SecurityDbContext : DbContext
             relatedTenantId = tenantType == typeof(Guid)
                 ? Set<TRelated>().IgnoreQueryFilters().AsNoTracking()
                     .Where(entity => EF.Property<Guid>(entity, "Id") == relatedId)
-                    .Select(entity => (Guid?)EF.Property<Guid>(entity, nameof(ITenantOwnedEntity.TenantOwnerId)))
+                    .Select(entity => (Guid?)EF.Property<Guid>(entity, "TenantId"))
                     .SingleOrDefault()
                 : null;
         }
@@ -126,6 +127,7 @@ public class SecurityDbContext : DbContext
                 SimulationScenario x => x.TenantId,
                 TenantMembership x => x.TenantId,
                 ProtectedSite x => x.TenantId,
+                TenantApiKey x => x.TenantId,
                 _ => CurrentTenantId
             };
             var name = entry.Entity.GetType().Name;
@@ -149,6 +151,7 @@ public class SecurityDbContext : DbContext
         modelBuilder.Entity<TenantMembership>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
         modelBuilder.Entity<ProtectedSite>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
         modelBuilder.Entity<SecurityAuditEvent>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<TenantApiKey>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
 
         modelBuilder.Entity<UserAlertReadState>(entity =>
         {
@@ -173,6 +176,17 @@ public class SecurityDbContext : DbContext
             e.HasIndex(x => new { x.TenantId, x.OccurredAt });
         });
 
+        modelBuilder.Entity<Notification>(entity =>
+        {
+            entity.Property(x => x.LastError).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.IsSent, x.NextAttemptAt });
+        });
+        modelBuilder.Entity<AlertRule>(entity =>
+        {
+            entity.Property(x => x.NotificationEmail).HasMaxLength(320);
+            entity.Property(x => x.SeverityFilter).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.EventSources).IsRequired().HasMaxLength(16);
+        });
         modelBuilder.Entity<ThreatLog>(entity =>
         {
             entity.Property(e => e.SourceIp).IsRequired().HasMaxLength(45);
@@ -184,6 +198,14 @@ public class SecurityDbContext : DbContext
             entity.HasIndex(e => new { e.TenantId, e.LastSeenAt });
         });
         modelBuilder.Entity<IpReputation>().HasIndex(e => new { e.TenantId, e.IpAddress }).IsUnique();
+        modelBuilder.Entity<TenantApiKey>(e =>
+        {
+            e.Property(x => x.Name).IsRequired().HasMaxLength(100);
+            e.Property(x => x.KeyHash).IsRequired().HasMaxLength(64);
+            e.HasIndex(x => x.KeyHash).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.CreatedAt });
+            e.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<UserAccount>(e => { e.Property(x => x.UserName).IsRequired().HasMaxLength(200); e.Property(x => x.PasswordHash).IsRequired().HasMaxLength(500); e.HasIndex(x => x.UserName).IsUnique(); });
         modelBuilder.Entity<ProtectedSite>(e => { e.Property(x => x.Hostname).IsRequired().HasMaxLength(255); e.Property(x => x.OriginUrl).IsRequired().HasMaxLength(500); e.HasIndex(x => x.Hostname).IsUnique(); e.HasOne(x => x.Tenant).WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade); });
         modelBuilder.Entity<TenantMembership>(e => { e.Property(x => x.Role).IsRequired().HasMaxLength(50); e.HasOne(x => x.Tenant).WithMany(x => x.Memberships).HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade); e.HasOne(x => x.UserAccount).WithMany(x => x.Memberships).HasForeignKey(x => x.UserAccountId).OnDelete(DeleteBehavior.Cascade); e.HasIndex(x => new { x.TenantId, x.UserAccountId }).IsUnique(); });

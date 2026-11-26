@@ -25,6 +25,24 @@ public sealed class TenantResolutionMiddleware
             return;
         }
 
+        if (context.Request.Path.StartsWithSegments("/api/ingest")
+            && context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            var secret = context.Request.Headers.Authorization.ToString()[7..].Trim();
+            var apiKeys = context.RequestServices.GetRequiredService<ITenantApiKeyService>();
+            var machineTenantId = await apiKeys.ResolveTenantIdAsync(secret, context.RequestAborted);
+            if (machineTenantId.HasValue)
+            {
+                tenantService.SetTenant(machineTenantId.Value);
+                context.Items["MachineTenantId"] = machineTenantId.Value;
+                context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                    new[] { new Claim("tenant_id", machineTenantId.Value.ToString()), new Claim("auth_type", "api_key") },
+                    authenticationType: "TenantApiKey"));
+                await _next(context);
+                return;
+            }
+        }
+
         var claimValue = context.User.FindFirstValue("tenant_id");
         var siteTenantClaim = context.User.FindFirstValue("site_tenant_id");
         var tokenHostname = context.User.FindFirstValue("hostname");

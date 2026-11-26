@@ -156,6 +156,56 @@ public sealed class TalonApiClient
         return r.IsSuccessStatusCode ? await r.Content.ReadFromJsonAsync<List<MemberView>>(cancellationToken: ct) : null;
     }
 
+    public async Task<IReadOnlyList<string>?> GetTenantAttackTypesAsync(CancellationToken ct = default)
+        => await GetTenantThreatValuesAsync("api/threatlogs/attack-types", ct);
+
+    public async Task<IReadOnlyList<string>?> GetTenantRequestPathsAsync(CancellationToken ct = default)
+        => await GetTenantThreatValuesAsync("api/threatlogs/request-paths", ct);
+
+    private async Task<IReadOnlyList<string>?> GetTenantThreatValuesAsync(string path, CancellationToken ct)
+    {
+        var c = Authenticated();
+        if (c is null) return null;
+        using var r = await c.GetAsync(path, ct);
+        if (!r.IsSuccessStatusCode)
+        {
+            if (await AuthFailedAsync(r)) throw new InvalidOperationException("Your session is no longer valid. Please log in again.");
+            throw new HttpRequestException($"Threat values API returned {(int)r.StatusCode} ({r.StatusCode}).", null, r.StatusCode);
+        }
+        return await r.Content.ReadFromJsonAsync<List<string>>(cancellationToken: ct);
+    }
+
+    public async Task<IReadOnlyList<AlertRuleView>?> GetAlertRulesAsync(CancellationToken ct = default)
+    {
+        var c = Authenticated();
+        if (c is null) return null;
+        using var r = await c.GetAsync("api/alert-rules", ct);
+        if (!r.IsSuccessStatusCode)
+        {
+            if (await AuthFailedAsync(r)) throw new InvalidOperationException("Your session is no longer valid. Please log in again.");
+            throw new HttpRequestException($"Alert rules API returned {(int)r.StatusCode} ({r.StatusCode}).", null, r.StatusCode);
+        }
+        return await r.Content.ReadFromJsonAsync<List<AlertRuleView>>(cancellationToken: ct);
+    }
+
+    public async Task<bool> CreateAlertRuleAsync(string ruleName, string triggerCondition, string? notificationEmail = null, string severityFilter = "Any", CancellationToken ct = default)
+    {
+        var c = Authenticated();
+        if (c is null) return false;
+        using var r = await c.PostAsJsonAsync("api/alert-rules", new { ruleName, triggerCondition, notificationEmail, severityFilter }, ct);
+        if (!r.IsSuccessStatusCode) await AuthFailedAsync(r);
+        return r.IsSuccessStatusCode;
+    }
+
+    public async Task<bool> ToggleAlertRuleAsync(Guid id, CancellationToken ct = default)
+    {
+        var c = Authenticated();
+        if (c is null) return false;
+        using var r = await c.PostAsync($"api/alert-rules/{id:D}/toggle", null, ct);
+        if (!r.IsSuccessStatusCode) await AuthFailedAsync(r);
+        return r.IsSuccessStatusCode;
+    }
+
     public async Task<bool> AddMembershipAsync(string userName, string role, CancellationToken ct = default)
     {
         var c = Authenticated();
@@ -342,6 +392,7 @@ public sealed class TalonApiClient
     public sealed record AdminMembership(Guid TenantId, string TenantName, string UserName, string Role, bool IsActive);
     public sealed record AvailableTenant(Guid TenantId, string TenantName, string Role, string? Hostname = null);
     public sealed record MemberView(string UserName, string Role, bool IsActive, Guid TenantId);
+    public sealed record AlertRuleView(Guid Id, string RuleName, string TriggerCondition, string Severity, string SeverityFilter, string? NotificationEmail, bool IsEnabled);
     public sealed record LoginResponse(string AccessToken, Guid TenantId, string TenantName, string Role, bool IsPlatformAdmin, string? Hostname = null, Guid SiteTenantId = default);
     public sealed record TimelineItem(Guid Id, string RecordType, DateTime OccurredAt, string EventType, string? SourceIp, string CountryCode, string HttpMethod, int? StatusCode, string RequestPath, int Severity, int? HitCount, string? Details);
     public sealed record PriorityNotification(Guid Id, Guid TenantId, string TenantName, string RecordType, string EventType, int Severity, string? SourceIp, string RequestPath, string Details, DateTime OccurredAt, bool IsRead);

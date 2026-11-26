@@ -12,6 +12,6 @@ spec:
         pathType: Prefix
         backend:
           service:
-            name: talon-api-service
+            name: talon-waf-service
             port:
               number: 80

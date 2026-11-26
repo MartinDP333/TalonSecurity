@@ -1,3 +1,14 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mssql-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,6 +26,9 @@ spec:
       containers:
       - name: mssql
         image: mcr.microsoft.com/mssql/server:2022-latest
+        volumeMounts:
+        - name: mssql-data
+          mountPath: /var/opt/mssql
         ports:
         - containerPort: 1433
         env:
@@ -25,6 +39,10 @@ spec:
             secretKeyRef:
               name: talon-secrets
               key: MSSQL_SA_PASSWORD
+      volumes:
+      - name: mssql-data
+        persistentVolumeClaim:
+          claimName: mssql-data
 ---
 apiVersion: v1
 kind: Service

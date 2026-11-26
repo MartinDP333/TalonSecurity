@@ -1,0 +1,239 @@
+@page "/admin/alert-rules"
+@rendermode InteractiveServer
+@inject UI.Services.TalonApiClient Api
+@inject NavigationManager Navigation
+
+<h1>Alert rules</h1>
+@if (!Api.IsLoggedIn)
+{
+    <p>Log in to manage alert rules.</p>
+}
+else if (loading)
+{
+    <p>Loading alert rules...</p>
+}
+else if (!canManage)
+{
+    <div class="alert alert-warning">Only tenant admins can create or change alert rules.</div>
+}
+else
+{
+    <p>Rules apply only to tenant <strong>@Api.CurrentTenantName</strong>. They never change a threat's recorded severity. They only decide which matching threats queue an email.</p>
+    @if (message is not null) { <div class="alert alert-info">@message</div> }
+
+    <div class="card card-body mb-4">
+        <h2 class="h5">Create a rule</h2>
+        <EditForm Model="form" OnValidSubmit="CreateAsync">
+            <DataAnnotationsValidator />
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label" for="rule-name">Rule name</label>
+                    <InputText id="rule-name" class="form-control" @bind-Value="form.RuleName" maxlength="100" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="condition-type">Condition</label>
+                    <InputSelect id="condition-type" class="form-select" @bind-Value="form.ConditionType">
+                        <option value="Any">Any attack type</option>
+                        <option value="AttackTypeExact">Specific attack type</option>
+                        <option value="PathExact">Specific request path</option>
+                        <option value="SourceIp">Specific source IP</option>
+                    </InputSelect>
+                    <div class="form-text">Choose what this rule should match.</div>
+                </div>
+                @if (form.ConditionType == "AttackTypeExact")
+                {
+                    <div class="col-md-3">
+                        <label class="form-label" for="attack-type">Attack type</label>
+                        <InputSelect id="attack-type" class="form-select" @bind-Value="form.ConditionValue">
+                            <option value="">Choose an attack type</option>
+                            @foreach (var item in attackTypes) { <option value="@item">@DisplayConditionValue(item, "AttackTypeExact:")</option> }
+                        </InputSelect>
+                        @if (attackTypes.Count == 0) { <div class="form-text">No attack types have been recorded for this tenant yet.</div> }
+                    </div>
+                }
+                else if (form.ConditionType == "PathExact")
+                {
+                    <div class="col-md-3">
+                        <label class="form-label" for="request-path">Request path</label>
+                        <InputSelect id="request-path" class="form-select" @bind-Value="form.ConditionValue">
+                            <option value="">Choose a request path</option>
+                            @foreach (var item in requestPaths) { <option value="@item">@DisplayConditionValue(item, "PathExact:")</option> }
+                        </InputSelect>
+                        @if (requestPaths.Count == 0) { <div class="form-text">No request paths have been recorded for this tenant yet.</div> }
+                    </div>
+                }
+                else if (form.ConditionType == "SourceIp")
+                {
+                    <div class="col-md-3">
+                        <label class="form-label" for="source-ip">Source IP</label>
+                        <InputText id="source-ip" class="form-control" @bind-Value="form.ConditionValue" maxlength="45" placeholder="203.0.113.5" />
+                    </div>
+                }
+                <div class="col-md-3">
+                    <label class="form-label" for="severity-mode">Send email when incoming severity is</label>
+                    <InputSelect id="severity-mode" class="form-select" @bind-Value="form.SeverityMode">
+                        <option value="Any">All severities</option>
+                        <option value="Selected">Only selected severities</option>
+                    </InputSelect>
+                    @if (form.SeverityMode == "Selected")
+                    {
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            @foreach (var severity in SeverityOptions)
+                            {
+                                <label class="form-check form-check-inline mb-0">
+                                    <input class="form-check-input" type="checkbox" checked="@form.SelectedSeverities.Contains(severity)" @onchange="e => SetSeveritySelected(severity, e)" />
+                                    <span class="form-check-label">@severity</span>
+                                </label>
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="rule-email">Email recipient (optional)</label>
+                    <InputText id="rule-email" class="form-control" type="email" @bind-Value="form.NotificationEmail" maxlength="320" />
+                </div>
+                <div class="col-md-2 d-flex align-items-end">
+                    <button class="btn btn-primary w-100" type="submit" disabled="@saving">@(saving ? "Saving..." : "Add rule")</button>
+                </div>
+            </div>
+        </EditForm>
+    </div>
+
+    @if (rules.Count == 0)
+    {
+        <div class="alert alert-secondary">No alert rules configured for this tenant.</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead><tr><th>Rule</th><th>Condition</th><th>Email severity filter</th><th>Email recipient</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var rule in rules)
+                {
+                    <tr>
+                        <td>@rule.RuleName</td>
+                        <td><code>@rule.TriggerCondition</code></td>
+                        <td>@(string.IsNullOrWhiteSpace(rule.SeverityFilter) || rule.SeverityFilter == "Any" ? "All severities" : rule.SeverityFilter.Replace(",", ", ", StringComparison.Ordinal))</td>
+                        <td>@(string.IsNullOrWhiteSpace(rule.NotificationEmail) ? "Not configured" : rule.NotificationEmail)</td>
+                        <td>@(rule.IsEnabled ? "Enabled" : "Disabled")</td>
+                        <td><button class="btn btn-sm @(rule.IsEnabled ? "btn-outline-danger" : "btn-outline-success")" disabled="@saving" @onclick="() => ToggleAsync(rule)">@(rule.IsEnabled ? "Disable" : "Enable")</button></td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    private bool loading = true;
+    private bool saving;
+    private bool canManage;
+    private string? message;
+    private IReadOnlyList<UI.Services.TalonApiClient.AlertRuleView> rules = Array.Empty<UI.Services.TalonApiClient.AlertRuleView>();
+    private IReadOnlyList<string> attackTypes = Array.Empty<string>();
+    private IReadOnlyList<string> requestPaths = Array.Empty<string>();
+    private static readonly string[] SeverityOptions = { "Low", "Medium", "High", "Critical" };
+    private RuleForm form = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await Api.RestoreAuthAsync();
+        if (!Api.IsLoggedIn)
+        {
+            loading = false;
+            Navigation.NavigateTo("/login");
+            return;
+        }
+        canManage = Api.CurrentTenantRole is "Admin" or "PlatformAdmin";
+        if (canManage)
+        {
+            try
+            {
+                await LoadRulesAsync();
+                attackTypes = await Api.GetTenantAttackTypesAsync() ?? Array.Empty<string>();
+                requestPaths = await Api.GetTenantRequestPathsAsync() ?? Array.Empty<string>();
+            }
+            catch (Exception ex) { message = $"Could not load alert rule options ({ex.GetType().Name})."; }
+        }
+        loading = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadRulesAsync()
+        => rules = await Api.GetAlertRulesAsync() ?? Array.Empty<UI.Services.TalonApiClient.AlertRuleView>();
+
+    private async Task CreateAsync()
+    {
+        saving = true;
+        if (form.ConditionType != "Any" && string.IsNullOrWhiteSpace(form.ConditionValue))
+        {
+            message = "Choose a value for the selected condition.";
+            saving = false;
+            return;
+        }
+
+        if (form.SeverityMode == "Selected" && form.SelectedSeverities.Count == 0)
+        {
+            message = "Select at least one incoming severity, or choose All severities.";
+            saving = false;
+            return;
+        }
+
+        var triggerCondition = form.ConditionType == "Any" ? "Any" : $"{form.ConditionType}:{form.ConditionValue.Trim()}";
+        var severityFilter = form.SeverityMode == "Any" ? "Any" : string.Join(',', SeverityOptions.Where(form.SelectedSeverities.Contains));
+        message = await Api.CreateAlertRuleAsync(form.RuleName, triggerCondition, form.NotificationEmail, severityFilter)
+            ? "Alert rule created."
+            : "Could not create alert rule.";
+        if (message == "Alert rule created.")
+        {
+            form = new();
+            await LoadRulesAsync();
+        }
+        saving = false;
+    }
+
+    private async Task ToggleAsync(UI.Services.TalonApiClient.AlertRuleView rule)
+    {
+        saving = true;
+        message = await Api.ToggleAlertRuleAsync(rule.Id)
+            ? $"Rule {(rule.IsEnabled ? "disabled" : "enabled")}."
+            : "Could not change the rule.";
+        if (message.EndsWith(".")) await LoadRulesAsync();
+        saving = false;
+    }
+
+    private void SetSeveritySelected(string severity, ChangeEventArgs args)
+    {
+        var isSelected = bool.TryParse(Convert.ToString(args.Value), out var parsed) && parsed;
+        if (isSelected) form.SelectedSeverities.Add(severity);
+        else form.SelectedSeverities.Remove(severity);
+    }
+
+    private static string DisplayConditionValue(string value, string prefix)
+        => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? value[prefix.Length..] : value;
+
+    private static string SeverityClass(string severity) => severity switch
+    {
+        "Critical" => "bg-danger",
+        "High" => "bg-warning text-dark",
+        "Medium" => "bg-info text-dark",
+        _ => "bg-secondary"
+    };
+
+    private sealed class RuleForm
+    {
+        [System.ComponentModel.DataAnnotations.Required]
+        [System.ComponentModel.DataAnnotations.StringLength(100)]
+        public string RuleName { get; set; } = string.Empty;
+        [System.ComponentModel.DataAnnotations.Required]
+        [System.ComponentModel.DataAnnotations.StringLength(200)]
+        public string ConditionType { get; set; } = "Any";
+        public string ConditionValue { get; set; } = string.Empty;
+        public string SeverityMode { get; set; } = "Any";
+        public HashSet<string> SelectedSeverities { get; } = new(StringComparer.Ordinal);
+        public string? NotificationEmail { get; set; }
+    }
+}

@@ -19,10 +19,12 @@ public static class DependencyInjection
             options.UseSqlServer(connectionString));
 
         services.AddScoped<IIpReputationRepository, IpReputationRepository>();
+        services.AddScoped<ITenantApiKeyService, TenantApiKeyService>();
         services.AddSingleton(sp => new GeoIpCountryLookup(
             sp.GetRequiredService<ILogger<GeoIpCountryLookup>>(),
             configuration["GeoIP:DatabasePath"] ?? Environment.GetEnvironmentVariable("GeoIP__DatabasePath")));
         services.AddScoped<IThreatLogService, ThreatLogService>();
+        services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddScoped<IProtectedSiteService, ProtectedSiteService>();
         services.AddScoped<IPlatformAdminService, TenantManagementService>();

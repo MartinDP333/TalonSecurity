@@ -50,6 +50,25 @@ services:
     networks:
       - talon_internal
 
+  notification-worker:
+    build:
+      context: .
+      dockerfile: NotificationWorker/Dockerfile
+    restart: unless-stopped
+    environment:
+      ConnectionStrings__DefaultConnection: Server=db-mssql;Database=TalonSecurityDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True
+      Email__SmtpHost: ${EMAIL_SMTP_HOST:-}
+      Email__SmtpPort: ${EMAIL_SMTP_PORT:-587}
+      Email__SmtpUser: ${EMAIL_SMTP_USER:-}
+      Email__SmtpPassword: ${EMAIL_SMTP_PASSWORD:-}
+      Email__From: ${EMAIL_FROM:-}
+      Email__EnableSsl: ${EMAIL_ENABLE_SSL:-true}
+      Email__PollSeconds: ${EMAIL_POLL_SECONDS:-5}
+    depends_on:
+      - db-mssql
+    networks:
+      - talon_internal
+
   talon-api:
     build:
       context: .

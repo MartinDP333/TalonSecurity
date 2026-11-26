@@ -13,6 +13,9 @@ public class Notification : BaseEntity, ITenantOwnedEntity
     public string Message { get; private set; }
     public bool IsSent { get; private set; }
     public DateTime? SentAt { get; private set; }
+    public int AttemptCount { get; private set; }
+    public DateTime? NextAttemptAt { get; private set; }
+    public string? LastError { get; private set; }
 
     private Notification() { }
 
@@ -23,11 +26,21 @@ public class Notification : BaseEntity, ITenantOwnedEntity
         Message = !string.IsNullOrWhiteSpace(message) ? message : throw new ArgumentException("Besked kan ikke være tom", nameof(message));
         ThreatLogId = threatLogId;
         IsSent = false;
+        NextAttemptAt = DateTime.UtcNow;
     }
 
     public void MarkAsSent()
     {
         IsSent = true;
         SentAt = DateTime.UtcNow;
+        NextAttemptAt = null;
+        LastError = null;
+    }
+
+    public void RecordFailedAttempt(string error, DateTime nextAttemptAt)
+    {
+        AttemptCount++;
+        LastError = error.Length > 1000 ? error[..1000] : error;
+        NextAttemptAt = nextAttemptAt;
     }
 }

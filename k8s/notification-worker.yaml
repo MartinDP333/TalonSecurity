@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: talon-notification-worker
+  labels:
+    app: talon-notification-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: talon-notification-worker
+  template:
+    metadata:
+      labels:
+        app: talon-notification-worker
+    spec:
+      containers:
+      - name: notification-worker
+        image: martin313/talon-notification-worker:latest
+        imagePullPolicy: Always
+        env:
+        - name: MSSQL_SA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: talon-secrets
+              key: MSSQL_SA_PASSWORD
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=db-mssql;Database=TalonSecurityDb;User Id=sa;Password=$(MSSQL_SA_PASSWORD);TrustServerCertificate=True"
+        - name: Email__SmtpHost
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_SMTP_HOST
+        - name: Email__SmtpPort
+          value: "587"
+        - name: Email__SmtpUser
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_SMTP_USER
+              optional: true
+        - name: Email__SmtpPassword
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_SMTP_PASSWORD
+              optional: true
+        - name: Email__From
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_FROM
+        - name: Email__EnableSsl
+          value: "true"
+        - name: Email__PollSeconds
+          value: "5"
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"

@@ -13,7 +13,7 @@ var host = Host.CreateDefaultBuilder(args)
         var configuration = hostContext.Configuration;
 
         var redisConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379";
-        services.AddSingleton<IConnectionMultiplexer>(sp => ConnectionMultiplexer.Connect(redisConnectionString));
+        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisConnectionString));
 
         var sqlConnectionString = configuration.GetConnectionString("DefaultConnection")
                                   ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection");
@@ -45,20 +45,9 @@ var host = Host.CreateDefaultBuilder(args)
                     h.Password(password);
                 });
 
-                cfg.ReceiveEndpoint("traffic-event", e =>
-                {
-                    e.ConfigureConsumer<TrafficEventConsumer>(context);
-                });
-
-                cfg.ReceiveEndpoint("message-received", e =>
-                {
-                    e.ConfigureConsumer<MessageReceivedConsumer>(context);
-                });
-
-                cfg.ReceiveEndpoint("waf-threat-event", e =>
-                {
-                    e.ConfigureConsumer<WafThreatEventConsumer>(context);
-                });
+                cfg.ReceiveEndpoint("traffic-event", e => e.ConfigureConsumer<TrafficEventConsumer>(context));
+                cfg.ReceiveEndpoint("message-received", e => e.ConfigureConsumer<MessageReceivedConsumer>(context));
+                cfg.ReceiveEndpoint("waf-threat-event", e => e.ConfigureConsumer<WafThreatEventConsumer>(context));
             });
         });
     })

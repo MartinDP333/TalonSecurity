@@ -291,7 +291,7 @@ public sealed class TenantIsolationTests
                 new ThreatLog(AlphaId, "203.0.113.10", "/alpha", "test", SeverityLevel.Low, "payload", "ZZ"),
                 new ThreatLog(BetaId, "203.0.113.20", "/beta", "test", SeverityLevel.Low, "payload", "ZZ"));
             db.IpReputations.AddRange(new IpReputation(AlphaId, "203.0.113.10", 10), new IpReputation(BetaId, "203.0.113.20", 10));
-            db.AlertRules.AddRange(new AlertRule(AlphaId, "alpha rule", "always", SeverityLevel.Low), new AlertRule(BetaId, "beta rule", "always", SeverityLevel.Low));
+            db.AlertRules.AddRange(new AlertRule(AlphaId, "alpha rule", "always"), new AlertRule(BetaId, "beta rule", "always"));
             db.Notifications.AddRange(new Notification(AlphaId, "alpha@example.test", "alpha notification"), new Notification(BetaId, "beta@example.test", "beta notification"));
             db.SimulationScenarios.AddRange(new SimulationScenario(AlphaId, "alpha", "test", "/", ""), new SimulationScenario(BetaId, "beta", "test", "/", ""));
             db.VulnerabilityReports.AddRange(

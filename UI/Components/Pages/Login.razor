@@ -74,7 +74,8 @@ else
     private async Task LoginAsync()
     {
         loggingIn = true; error = null;
-        var result = await Api.LoginAsync(model.UserName, model.Password, selectedTenant);
+        var selectedHostname = tenants?.FirstOrDefault(tenant => string.Equals(tenant.TenantName, selectedTenant, StringComparison.Ordinal))?.Hostname;
+        var result = await Api.LoginAsync(model.UserName, model.Password, selectedTenant, selectedHostname);
         loggingIn = false;
         if (result is null) { error = "Login failed."; return; }
         Navigation.NavigateTo("/threatlogs");
