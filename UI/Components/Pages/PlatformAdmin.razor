@@ -1,4 +1,4 @@
-@page "/platform-admin"
+﻿@page "/platform-admin"
 @rendermode InteractiveServer
 @inject UI.Services.TalonApiClient Api
 @inject NavigationManager Navigation
@@ -16,13 +16,27 @@ else
             <EditForm Model="newUser" OnValidSubmit="CreateUser">
                 <div class="mb-2"><label>Username</label><InputText class="form-control" @bind-Value="newUser.UserName" /></div>
                 <div class="mb-2"><label>Password</label><InputText type="password" class="form-control" @bind-Value="newUser.Password" /></div>
+                <div class="mb-2"><label>Required email for account sign-in verification</label><InputText type="email" class="form-control" @bind-Value="newUser.Email" /></div>
                 <button class="btn btn-primary">Create user</button>
             </EditForm>
             <h2 class="h5 mt-4">Existing users</h2>
             <select class="form-select" @bind="selectedUser">
                 <option value="">Select user</option>
-                @foreach (var u in users) { <option value="@u.UserName">@u.UserName</option> }
+                @foreach (var u in users) { <option value="@u.UserName">@u.UserName (@(string.IsNullOrWhiteSpace(u.Email) ? "email missing" : u.Email))</option> }
             </select>
+            @if (!string.IsNullOrWhiteSpace(selectedUser))
+            {
+                <div class="input-group mt-2">
+                    <InputText type="email" class="form-control" placeholder="Account email" @bind-Value="emailUpdate" />
+                    <button class="btn btn-outline-primary" type="button" @onclick="UpdateSelectedUserEmail">Update email</button>
+                </div>
+                <p class="form-text">Email is required for sign-in verification on every account.</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(selectedUser))
+            {
+                <button class="btn btn-outline-warning mt-2" type="button" @onclick="ForgetSelectedUserIps">Forget admin IPs for @selectedUser</button>
+                <p class="form-text">Next sign-in from a previously used IP for this account will require a fresh email code.</p>
+            }
         </section>
         <section class="col-lg-4">
             <h2 class="h4">Create tenant</h2>
@@ -93,14 +107,44 @@ else
         roles = await Api.GetTenantRolesAsync() ?? roles;
         if (Api.SessionExpired) Navigation.NavigateTo("/login", forceLoad: true);
     }
-    private async Task CreateUser() { var ok = await Api.CreateAdminUserAsync(newUser.UserName, newUser.Password); message = ok ? "User created." : (Api.SessionExpired ? "Your session is no longer valid for the current data. Redirecting to log in..." : "Could not create user; username may exist already."); newUser = new(); await Refresh(); }
+    private async Task CreateUser()
+    {
+        if (string.IsNullOrWhiteSpace(newUser.Email) || !System.Net.Mail.MailAddress.TryCreate(newUser.Email, out _))
+        {
+            message = "Enter a valid email address for this account. It is required to receive sign-in verification codes.";
+            return;
+        }
+        var ok = await Api.CreateAdminUserAsync(newUser.UserName, newUser.Password, newUser.Email);
+        message = ok ? "User created." : (Api.SessionExpired ? "Your session is no longer valid for the current data. Redirecting to log in..." : "Could not create user; username may exist already.");
+        newUser = new();
+        await Refresh();
+    }
+    private string emailUpdate = "";
+    private async Task UpdateSelectedUserEmail()
+    {
+        if (string.IsNullOrWhiteSpace(selectedUser) || !System.Net.Mail.MailAddress.TryCreate(emailUpdate, out _))
+        {
+            message = "Select a user and enter a valid email address.";
+            return;
+        }
+        message = await Api.UpdateAdminUserEmailAsync(selectedUser, emailUpdate) ? "Account email updated." : "Could not update account email.";
+        await Refresh();
+    }
+    private async Task ForgetSelectedUserIps()
+    {
+        if (string.IsNullOrWhiteSpace(selectedUser)) return;
+        var count = await Api.ForgetAdminIpsAsync(selectedUser);
+        message = count.HasValue
+            ? $"Forgot {count.Value} known IP(s) for {selectedUser}. Existing audit history was retained."
+            : "Could not forget the admin IPs. Check your session and try again.";
+    }
     private async Task CreateTenant() { var ok = await Api.CreateAdminTenantAsync(newTenant.Name, newTenant.OwnerUserName); message = ok ? "Tenant created and owner linked as Admin." : (Api.SessionExpired ? "Your session is no longer valid for the current data. Redirecting to log in..." : "Could not create tenant; check the selected owner and tenant name."); newTenant = new(); await Refresh(); }
     private async Task AddMembership() { var ok = await Api.AddAdminMembershipAsync(addMember.TenantId, addMember.UserName, addMember.Role); message = ok ? "Membership added." : (Api.SessionExpired ? "Your session is no longer valid for the current data. Redirecting to log in..." : "Could not add membership; it may already exist."); addMember = new(); await Refresh(); }
     private Task ChangeRoleFromEvent(UI.Services.TalonApiClient.AdminMembership member, ChangeEventArgs args)
         => ChangeRole(member, args.Value?.ToString() ?? "Viewer");
 
     private async Task ChangeRole(UI.Services.TalonApiClient.AdminMembership m,string role) { message = await Api.UpdateAdminMembershipAsync(m.TenantId,m.UserName,role) ? "Membership role updated." : "Role update failed."; await Refresh(); }
-    private sealed class UserForm { public string UserName {get;set;}=""; public string Password {get;set;}=""; }
+    private sealed class UserForm { public string UserName {get;set;}=""; public string Password {get;set;}=""; public string Email {get;set;}=""; }
     private sealed class TenantForm { public string Name {get;set;}=""; public string OwnerUserName {get;set;}=""; }
     private sealed class MembershipForm { public Guid TenantId {get;set;} public string UserName {get;set;}=""; public string Role {get;set;}="Viewer"; }
 }

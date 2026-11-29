@@ -28,11 +28,11 @@ public static class BootstrapDataSeeder
         if (passwords.Any(string.IsNullOrWhiteSpace))
             throw new InvalidOperationException("Configure all three bootstrap passwords before seeding platform-admin, webshop-user, and bank-user.");
 
-        foreach (var (username, password) in new[]
+        foreach (var (username, password, _) in new[]
         {
-            ("platform-admin", platformAdminPassword!),
-            ("webshop-user", webshopUserPassword!),
-            ("bank-user", bankUserPassword!)
+            ("platform-admin", platformAdminPassword!, "Admin"),
+            ("webshop-user", webshopUserPassword!, "Webshop"),
+            ("bank-user", bankUserPassword!, "Bank")
         })
         {
             if (password.Length < 12)
@@ -49,9 +49,9 @@ public static class BootstrapDataSeeder
         var alpha = await GetOrCreateTenantAsync(db, AlphaTenantId, "Talon Security Alpha", cancellationToken);
         var beta = await GetOrCreateTenantAsync(db, BetaTenantId, "Talon Security Beta", cancellationToken);
 
-        var platformAdmin = await GetOrCreateUserAsync(db, "platform-admin", platformAdminPassword!, true, resetExistingPasswords, cancellationToken);
-        var webshopUser = await GetOrCreateUserAsync(db, "webshop-user", webshopUserPassword!, false, resetExistingPasswords, cancellationToken);
-        var bankUser = await GetOrCreateUserAsync(db, "bank-user", bankUserPassword!, false, resetExistingPasswords, cancellationToken);
+        var platformAdmin = await GetOrCreateUserAsync(db, "platform-admin", platformAdminPassword!, true, resetExistingPasswords, configuration["Bootstrap:PlatformAdminEmail"], cancellationToken);
+        var webshopUser = await GetOrCreateUserAsync(db, "webshop-user", webshopUserPassword!, false, resetExistingPasswords, configuration["Bootstrap:WebshopUserEmail"], cancellationToken);
+        var bankUser = await GetOrCreateUserAsync(db, "bank-user", bankUserPassword!, false, resetExistingPasswords, configuration["Bootstrap:BankUserEmail"], cancellationToken);
 
         await EnsureMembershipAsync(db, alpha, platformAdmin, "Admin", cancellationToken);
         await EnsureMembershipAsync(db, beta, platformAdmin, "Admin", cancellationToken);
@@ -81,17 +81,19 @@ public static class BootstrapDataSeeder
         return tenant;
     }
 
-    private static async Task<UserAccount> GetOrCreateUserAsync(SecurityDbContext db, string username, string password, bool isPlatformAdmin, bool resetExistingPassword, CancellationToken ct)
+    private static async Task<UserAccount> GetOrCreateUserAsync(SecurityDbContext db, string username, string password, bool isPlatformAdmin, bool resetExistingPassword, string? email, CancellationToken ct)
     {
         var user = await db.UserAccounts.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.UserName == username, ct);
         if (user is not null)
         {
             if (resetExistingPassword)
                 user.SetPasswordHash(PasswordService.Hash(password));
+            if (!string.IsNullOrWhiteSpace(email))
+                user.SetEmail(email);
             return user;
         }
 
-        user = new UserAccount(username, PasswordService.Hash(password), isPlatformAdmin);
+        user = new UserAccount(username, PasswordService.Hash(password), isPlatformAdmin, email);
         db.UserAccounts.Add(user);
         return user;
     }

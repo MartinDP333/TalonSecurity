@@ -1,0 +1,65 @@
+@page "/verify-admin-login"
+@rendermode InteractiveServer
+@using System.ComponentModel.DataAnnotations
+@inject UI.Services.TalonApiClient Api
+@inject NavigationManager Navigation
+
+<h1>Verify sign-in</h1>
+@if (confirmed)
+{
+    <div class="alert alert-success">Sign-in confirmed. Redirecting to your security dashboard...</div>
+}
+else if (string.IsNullOrWhiteSpace(verificationId))
+{
+    <div class="alert alert-warning">Start sign-in first, then enter the emailed six-digit code here.</div>
+    <a href="/login">Return to sign in</a>
+}
+else
+{
+    <p>Enter the six-digit code sent to the email address on your account. Every sign-in requires this check. The code expires after 10 minutes and can be tried up to five times.</p>
+    @if (status is not null) { <div class="alert alert-@(success ? "success" : "danger")">@status</div> }
+    <EditForm Model="form" OnValidSubmit="ConfirmAsync" class="col-md-5">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+        <div class="mb-3">
+            <label class="form-label" for="verification-code">Six-digit code</label>
+            <InputText id="verification-code" class="form-control" inputmode="numeric" autocomplete="one-time-code" maxlength="6" @bind-Value="form.Code" />
+        </div>
+        <button class="btn btn-primary" type="submit" disabled="@submitting">@(submitting ? "Verifying..." : "Confirm sign-in")</button>
+    </EditForm>
+}
+
+@code {
+    private string? status;
+    private string? verificationId;
+    [SupplyParameterFromQuery(Name = "id")]
+    public string? VerificationId { get; set; }
+    private bool confirmed;
+    private bool success;
+    private bool submitting;
+    private readonly CodeForm form = new();
+
+    protected override void OnParametersSet()
+        => verificationId = VerificationId ?? Api.PendingAdminLoginVerificationId;
+
+    private async Task ConfirmAsync()
+    {
+        if (verificationId is null) return;
+        submitting = true;
+        status = null;
+        var result = await Api.ConfirmAdminLoginAsync(verificationId, form.Code);
+        submitting = false;
+        confirmed = result is not null;
+        success = confirmed;
+        status = confirmed
+            ? "Sign-in confirmed. Redirecting to your security dashboard..."
+            : "The code could not be confirmed. Check it, or start sign-in again if it expired or was locked.";
+        if (confirmed) Navigation.NavigateTo("/threatlogs", forceLoad: true);
+    }
+
+    private sealed class CodeForm
+    {
+        [Required, RegularExpression("^[0-9]{6}$", ErrorMessage = "Enter exactly six digits.")]
+        public string Code { get; set; } = string.Empty;
+    }
+}

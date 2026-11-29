@@ -40,8 +40,8 @@ public sealed class TenantIsolationApiFactory : WebApplicationFactory<API.ApiAss
 
         var alpha = new Tenant(AlphaId, "Alpha");
         var beta = new Tenant(BetaId, "Beta");
-        var alphaUser = new UserAccount("alpha-user", "not-used", isPlatformAdmin: true);
-        var betaUser = new UserAccount("beta-user", "not-used");
+        var alphaUser = new UserAccount("alpha-user", "not-used", isPlatformAdmin: true, email: "alpha-admin@example.test");
+        var betaUser = new UserAccount("beta-user", Application.Services.PasswordService.Hash("BetaViewerPassword!2026"), email: "beta-user@example.test");
         Database.Tenants.AddRange(alpha, beta);
         Database.UserAccounts.AddRange(alphaUser, betaUser);
         Database.TenantMemberships.AddRange(
@@ -79,6 +79,9 @@ public sealed class TenantIsolationApiFactory : WebApplicationFactory<API.ApiAss
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IHostedService>();
+            services.RemoveAll<IEmailSender>();
+            services.AddSingleton<FakeEmailSender>();
+            services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<FakeEmailSender>());
             services.RemoveAll<DbContextOptions<SecurityDbContext>>();
             services.RemoveAll<SecurityDbContext>();
             var sqliteOptions = new DbContextOptionsBuilder<SecurityDbContext>().UseSqlite(_connection)
@@ -102,6 +105,16 @@ public sealed class TenantIsolationApiFactory : WebApplicationFactory<API.ApiAss
                 };
             });
         });
+    }
+
+    public sealed class FakeEmailSender : IEmailSender
+    {
+        public List<(string Destination, string Subject, string Body)> Sent { get; } = new();
+        public Task SendAsync(string destination, string subject, string body, CancellationToken cancellationToken = default)
+        {
+            Sent.Add((destination, subject, body));
+            return Task.CompletedTask;
+        }
     }
 
     public static string CreateToken(string userName, Guid selectedTenantId, Guid siteTenantId, string hostname, string role = "Admin", bool platformAdmin = false)

@@ -31,6 +31,8 @@ public class SecurityDbContext : DbContext
     public DbSet<ProtectedSite> ProtectedSites => Set<ProtectedSite>();
     public DbSet<SecurityAuditEvent> SecurityAuditEvents => Set<SecurityAuditEvent>();
     public DbSet<TenantApiKey> TenantApiKeys => Set<TenantApiKey>();
+    public DbSet<AdminLoginVerification> AdminLoginVerifications => Set<AdminLoginVerification>();
+    public DbSet<AdminKnownIp> AdminKnownIps => Set<AdminKnownIp>();
 
     public override int SaveChanges()
     {
@@ -128,6 +130,8 @@ public class SecurityDbContext : DbContext
                 TenantMembership x => x.TenantId,
                 ProtectedSite x => x.TenantId,
                 TenantApiKey x => x.TenantId,
+                AdminLoginVerification x => x.TenantId,
+                AdminKnownIp x => x.TenantId,
                 _ => CurrentTenantId
             };
             var name = entry.Entity.GetType().Name;
@@ -152,6 +156,8 @@ public class SecurityDbContext : DbContext
         modelBuilder.Entity<ProtectedSite>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
         modelBuilder.Entity<SecurityAuditEvent>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
         modelBuilder.Entity<TenantApiKey>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<AdminLoginVerification>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<AdminKnownIp>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
 
         modelBuilder.Entity<UserAlertReadState>(entity =>
         {
@@ -187,6 +193,27 @@ public class SecurityDbContext : DbContext
             entity.Property(x => x.SeverityFilter).IsRequired().HasMaxLength(32);
             entity.Property(x => x.EventSources).IsRequired().HasMaxLength(16);
         });
+        modelBuilder.Entity<AdminKnownIp>(entity =>
+        {
+            entity.Property(x => x.UserName).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.IpAddress).IsRequired().HasMaxLength(45);
+            entity.Property(x => x.FirstVerifiedAt).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.UserName, x.IpAddress }).IsUnique();
+            entity.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AdminLoginVerification>(entity =>
+        {
+            entity.Property(x => x.UserName).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.Email).IsRequired().HasMaxLength(320);
+            entity.Property(x => x.TenantName).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.SourceIp).IsRequired().HasMaxLength(45);
+            entity.Property(x => x.CodeSalt).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.CodeHash).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.AttemptCount).IsRequired();
+            entity.Property(x => x.ProtectedHostname).IsRequired().HasMaxLength(255);
+            entity.HasIndex(x => new { x.TenantId, x.UserName, x.SourceIp, x.ConfirmedAt });
+            entity.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<ThreatLog>(entity =>
         {
             entity.Property(e => e.SourceIp).IsRequired().HasMaxLength(45);
@@ -206,7 +233,7 @@ public class SecurityDbContext : DbContext
             e.HasIndex(x => new { x.TenantId, x.CreatedAt });
             e.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade);
         });
-        modelBuilder.Entity<UserAccount>(e => { e.Property(x => x.UserName).IsRequired().HasMaxLength(200); e.Property(x => x.PasswordHash).IsRequired().HasMaxLength(500); e.HasIndex(x => x.UserName).IsUnique(); });
+        modelBuilder.Entity<UserAccount>(e => { e.Property(x => x.UserName).IsRequired().HasMaxLength(200); e.Property(x => x.Email).HasMaxLength(320); e.Property(x => x.PasswordHash).IsRequired().HasMaxLength(500); e.HasIndex(x => x.UserName).IsUnique(); });
         modelBuilder.Entity<ProtectedSite>(e => { e.Property(x => x.Hostname).IsRequired().HasMaxLength(255); e.Property(x => x.OriginUrl).IsRequired().HasMaxLength(500); e.HasIndex(x => x.Hostname).IsUnique(); e.HasOne(x => x.Tenant).WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade); });
         modelBuilder.Entity<TenantMembership>(e => { e.Property(x => x.Role).IsRequired().HasMaxLength(50); e.HasOne(x => x.Tenant).WithMany(x => x.Memberships).HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade); e.HasOne(x => x.UserAccount).WithMany(x => x.Memberships).HasForeignKey(x => x.UserAccountId).OnDelete(DeleteBehavior.Cascade); e.HasIndex(x => new { x.TenantId, x.UserAccountId }).IsUnique(); });
         modelBuilder.Entity<Tenant>().HasMany(x => x.ThreatLogs).WithOne(x => x.Tenant).HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Cascade);

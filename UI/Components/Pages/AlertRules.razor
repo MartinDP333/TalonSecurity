@@ -31,6 +31,14 @@ else
                     <InputText id="rule-name" class="form-control" @bind-Value="form.RuleName" maxlength="100" />
                 </div>
                 <div class="col-md-3">
+                    <label class="form-label" for="event-sources">Apply this rule to</label>
+                    <InputSelect id="event-sources" class="form-select" @bind-Value="form.EventSources">
+                        <option value="Threat">Threat events</option>
+                        <option value="Audit">Security audit events</option>
+                        <option value="Both">Both event types</option>
+                    </InputSelect>
+                </div>
+                <div class="col-md-3">
                     <label class="form-label" for="condition-type">Condition</label>
                     <InputSelect id="condition-type" class="form-select" @bind-Value="form.ConditionType">
                         <option value="Any">Any attack type</option>
@@ -107,12 +115,13 @@ else
     {
         <div class="table-responsive">
             <table class="table table-striped align-middle">
-                <thead><tr><th>Rule</th><th>Condition</th><th>Email severity filter</th><th>Email recipient</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Rule</th><th>Sources</th><th>Condition</th><th>Email severity filter</th><th>Email recipient</th><th>Status</th><th></th></tr></thead>
                 <tbody>
                 @foreach (var rule in rules)
                 {
                     <tr>
                         <td>@rule.RuleName</td>
+                        <td>@(rule.EventSources == "Both" ? "Threats + audit" : rule.EventSources == "Audit" ? "Audit events" : "Threats")</td>
                         <td><code>@rule.TriggerCondition</code></td>
                         <td>@(string.IsNullOrWhiteSpace(rule.SeverityFilter) || rule.SeverityFilter == "Any" ? "All severities" : rule.SeverityFilter.Replace(",", ", ", StringComparison.Ordinal))</td>
                         <td>@(string.IsNullOrWhiteSpace(rule.NotificationEmail) ? "Not configured" : rule.NotificationEmail)</td>
@@ -184,7 +193,7 @@ else
 
         var triggerCondition = form.ConditionType == "Any" ? "Any" : $"{form.ConditionType}:{form.ConditionValue.Trim()}";
         var severityFilter = form.SeverityMode == "Any" ? "Any" : string.Join(',', SeverityOptions.Where(form.SelectedSeverities.Contains));
-        message = await Api.CreateAlertRuleAsync(form.RuleName, triggerCondition, form.NotificationEmail, severityFilter)
+        message = await Api.CreateAlertRuleAsync(form.RuleName, triggerCondition, form.NotificationEmail, severityFilter, form.EventSources)
             ? "Alert rule created."
             : "Could not create alert rule.";
         if (message == "Alert rule created.")
@@ -230,6 +239,7 @@ else
         public string RuleName { get; set; } = string.Empty;
         [System.ComponentModel.DataAnnotations.Required]
         [System.ComponentModel.DataAnnotations.StringLength(200)]
+        public string EventSources { get; set; } = "Threat";
         public string ConditionType { get; set; } = "Any";
         public string ConditionValue { get; set; } = string.Empty;
         public string SeverityMode { get; set; } = "Any";

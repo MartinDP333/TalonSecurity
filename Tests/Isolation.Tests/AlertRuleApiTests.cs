@@ -27,8 +27,8 @@ public sealed class AlertRuleApiTests : IClassFixture<TenantIsolationApiFactory>
             _factory.TenantContext.UseTenant(TenantIsolationApiFactory.AlphaId);
             using (_factory.TenantContext.AllowCrossTenantWrites())
             {
-                db.AlertRules.Add(new AlertRule(TenantIsolationApiFactory.AlphaId, "Admin login pattern", "AttackTypeExact:Alpha finding", "alerts@example.test"));
-                db.AlertRules.Add(new AlertRule(TenantIsolationApiFactory.BetaId, "Does not leak", "Any"));
+                db.AlertRules.Add(new AlertRule(TenantIsolationApiFactory.AlphaId, "Admin login pattern", "AttackTypeExact:Alpha finding", "alerts@example.test", eventSources: "Threat"));
+                db.AlertRules.Add(new AlertRule(TenantIsolationApiFactory.BetaId, "Does not leak", "Any", eventSources: "Threat"));
                 await db.SaveChangesAsync();
             }
         }
@@ -98,13 +98,15 @@ public sealed class AlertRuleApiTests : IClassFixture<TenantIsolationApiFactory>
         {
             ruleName = "High and critical source events",
             triggerCondition = "Any",
-            severityFilter = "High,Critical"
+            severityFilter = "High,Critical",
+            eventSources = "Audit"
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
         var saved = await _factory.Database.AlertRules.IgnoreQueryFilters()
             .SingleAsync(x => x.RuleName == "High and critical source events");
         Assert.Equal("High,Critical", saved.SeverityFilter);
+        Assert.Equal("Audit", saved.EventSources);
     }
 
     [Fact]
@@ -127,7 +129,8 @@ public sealed class AlertRuleApiTests : IClassFixture<TenantIsolationApiFactory>
         {
             ruleName = "Invalid severity",
             triggerCondition = "Any",
-            severityFilter = "Urgent"
+            severityFilter = "Urgent",
+            eventSources = "InvalidSource"
         });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     }

@@ -1,7 +1,10 @@
 ﻿using System.Security.Claims;
+using System.Security.Cryptography;
 using API.Services;
 using Application.Interfaces;
+using Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 
 namespace API.Controllers;
@@ -14,19 +17,23 @@ public sealed class AuthController : ControllerBase
     private readonly IPlatformAdminService _platformAdmin;
     private readonly IProtectedSiteService _protectedSites;
     private readonly SecurityAuditLogger _audit;
+    private readonly Infrastructure.Persistence.SecurityDbContext _db;
+    private readonly IEmailSender _emailSender;
 
-    public AuthController(IAuthenticationService authentication, IPlatformAdminService platformAdmin, IProtectedSiteService protectedSites, SecurityAuditLogger audit)
-        => (_authentication, _platformAdmin, _protectedSites, _audit) = (authentication, platformAdmin, protectedSites, audit);
+    public AuthController(IAuthenticationService authentication, IPlatformAdminService platformAdmin, IProtectedSiteService protectedSites, SecurityAuditLogger audit, Infrastructure.Persistence.SecurityDbContext db, IEmailSender emailSender)
+        => (_authentication, _platformAdmin, _protectedSites, _audit, _db, _emailSender) = (authentication, platformAdmin, protectedSites, audit, db, emailSender);
 
     [HttpPost("users")]
     [Authorize(Roles = "PlatformAdmin")]
     public async Task<IActionResult> CreateUser(CreateUserRequest request, CancellationToken ct)
     {
-        var user = await _platformAdmin.CreateUserAsync(request.UserName, request.Password, request.IsPlatformAdmin, ct);
+        if (string.IsNullOrWhiteSpace(request.Email) || request.Email.Length > 320 || !System.Net.Mail.MailAddress.TryCreate(request.Email, out _))
+            return BadRequest(new { error = "A valid email address no longer than 320 characters is required for sign-in verification." });
+        var user = await _platformAdmin.CreateUserAsync(request.UserName, request.Password, request.IsPlatformAdmin, request.Email, ct);
         if (user is null)
             return Conflict("Username already exists.");
 
-        return CreatedAtAction(nameof(AvailableTenants), new { userName = user.UserName }, new { user.Id, user.UserName, user.IsPlatformAdmin });
+        return CreatedAtAction(nameof(AvailableTenants), new { userName = user.UserName }, new { user.Id, user.UserName, user.IsPlatformAdmin, user.Email });
     }
 
     [HttpPost("tenants")]
@@ -62,11 +69,35 @@ public sealed class AuthController : ControllerBase
         var siteTenantId = await _protectedSites.ResolveTenantIdByHostnameAsync(protectedHostname);
         if (string.IsNullOrWhiteSpace(protectedHostname) || !siteTenantId.HasValue)
             return BadRequest("Login must target an enabled protected-site hostname.");
+        if (string.IsNullOrWhiteSpace(user.Email))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Email address is not configured for this account. Ask the platform administrator to add one before signing in." });
 
-        await _audit.WriteAsync("LoginSuccess", "Authentication", $"Tenant: {membership.Tenant.Name}; protected site: {protectedHostname}", StatusCodes.Status200OK, user.UserName, membership.TenantId, ct);
-        return Ok(await _authentication.CreateTokenAsync(user, membership, protectedHostname, siteTenantId.Value));
+        var loginIp = ClientIpAddress.Get(HttpContext);
+        if (string.IsNullOrWhiteSpace(loginIp))
+            return BadRequest("Unable to determine the sign-in IP address for verification.");
+
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+        var expiresAt = DateTime.UtcNow.AddMinutes(10);
+        using var verificationTenantScope = HttpContext.RequestServices.GetRequiredService<ICurrentTenantService>().UseTenant(membership.TenantId);
+        var verification = new AdminLoginVerification(membership.TenantId, membership.Tenant.Name, user.UserName, user.Email,
+            loginIp, protectedHostname, siteTenantId.Value, code, expiresAt);
+        _db.AdminLoginVerifications.Add(verification);
+        await _db.SaveChangesAsync(ct);
+
+        var body = $"A sign-in to tenant {membership.Tenant.Name} was detected from IP {loginIp}.\n\nYour six-digit verification code is: {code}\n\nEnter this code on the sign-in verification page within 10 minutes. If this was not you, do not enter the code.";
+        try
+        {
+            await _emailSender.SendAsync(user.Email, "Your TalonSecurity sign-in verification code", body, ct);
+        }
+        catch
+        {
+            _db.AdminLoginVerifications.Remove(verification);
+            await _db.SaveChangesAsync(ct);
+            throw;
+        }
+
+        return Accepted(new AdminLoginVerificationRequired(verification.Id.ToString("D"), membership.Tenant.Name, user.UserName, loginIp, expiresAt));
     }
-
     [HttpPost("switch-tenant")]
     [Authorize]
     public async Task<IActionResult> SwitchTenant(SwitchTenantRequest request, CancellationToken ct)
@@ -102,16 +133,16 @@ public sealed class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> AvailableTenants(CredentialsRequest request, CancellationToken ct)
     {
+        var user = await _authentication.ValidateUserAsync(request.UserName, request.Password, ct);
+        if (user is null) return Unauthorized();
         var membershipSummaries = await _authentication.GetAvailableTenantsAsync(request.UserName, request.Password, ct);
-        if (membershipSummaries.Count == 0)
-            return Unauthorized();
-
         return Ok(membershipSummaries.Select(x => new { x.TenantId, TenantName = x.TenantName, x.Role, x.Hostname }).ToList());
     }
 
-    public sealed record CreateUserRequest(string UserName, string Password, bool IsPlatformAdmin = false);
+    public sealed record CreateUserRequest(string UserName, string Password, bool IsPlatformAdmin = false, string? Email = null);
     public sealed record CreateTenantRequest(string TenantName, string OwnerUserName);
     public sealed record CredentialsRequest(string UserName, string Password);
     public sealed record LoginRequest(string UserName, string Password, string TenantName, string? Hostname = null);
     public sealed record SwitchTenantRequest(string TenantName, string? Hostname = null);
+    public sealed record AdminLoginVerificationRequired(string VerificationId, string TenantName, string UserName, string SourceIp, DateTime ExpiresAt);
 }

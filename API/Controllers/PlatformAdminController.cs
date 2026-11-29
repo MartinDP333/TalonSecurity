@@ -1,4 +1,4 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using Application.Interfaces;
 using Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
@@ -34,11 +34,13 @@ public sealed class PlatformAdminController : ControllerBase
     [HttpPost("users")]
     public async Task<IActionResult> CreateUser(CreateUserRequest request, CancellationToken ct)
     {
-        var user = await _platformAdmin.CreateUserAsync(request.UserName, request.Password, request.IsPlatformAdmin, ct);
+        if (string.IsNullOrWhiteSpace(request.Email) || request.Email.Length > 320 || !System.Net.Mail.MailAddress.TryCreate(request.Email, out _))
+            return BadRequest("A valid email address no longer than 320 characters is required for sign-in verification.");
+        var user = await _platformAdmin.CreateUserAsync(request.UserName, request.Password, request.IsPlatformAdmin, request.Email, ct);
         if (user is null)
             return Conflict("Username already exists.");
 
-        return Ok(new { user.Id, user.UserName });
+        return Ok(new { user.Id, user.UserName, user.Email });
     }
 
     [HttpPost("tenants")]
@@ -67,6 +69,20 @@ public sealed class PlatformAdminController : ControllerBase
         return Ok(new { request.TenantId, UserName = membership.UserName, Role = membership.Role });
     }
 
+    [HttpPut("users/{userName}/email")]
+    public async Task<IActionResult> UpdateUserEmail(string userName, UpdateUserEmailRequest request, CancellationToken ct)
+    {
+        var user = await _platformAdmin.UpdateUserEmailAsync(userName, request.Email, ct);
+        return user is null ? NotFound("User account was not found.") : Ok(new { user.Id, user.UserName, user.Email });
+    }
+
+    [HttpPost("users/{userName}/forget-admin-ips")]
+    public async Task<IActionResult> ForgetAdminIps(string userName, CancellationToken ct)
+    {
+        var removed = await _platformAdmin.ForgetAdminIpsAsync(userName, ct);
+        return removed.HasValue ? Ok(new { userName, removedIpCount = removed.Value }) : NotFound("User account was not found.");
+    }
+
     [HttpGet("memberships")]
     public async Task<IActionResult> Memberships(CancellationToken ct)
     {
@@ -90,7 +106,8 @@ public sealed class PlatformAdminController : ControllerBase
         return Ok(new { request.TenantId, UserName = membership.UserName, Role = membership.Role });
     }
 
-    public sealed record CreateUserRequest(string UserName, string Password, bool IsPlatformAdmin = false);
+    public sealed record CreateUserRequest(string UserName, string Password, bool IsPlatformAdmin = false, string? Email = null);
+    public sealed record UpdateUserEmailRequest(string Email);
     public sealed record CreateTenantRequest(string Name, string OwnerUserName);
     public sealed record AddMembershipRequest(Guid TenantId, string UserName, string Role);
     public sealed record UpdateMembershipRequest(Guid TenantId, string UserName, string Role);

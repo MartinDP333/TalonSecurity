@@ -39,7 +39,7 @@ public sealed class AuditEventIngestionController : ControllerBase
         var matchingRules = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions
             .ToListAsync(matchingRulesQuery, cancellationToken);
         var matchedRules = matchingRules
-            .Where(rule => rule.Matches(request.EventType, request.RequestPath, sourceIp ?? string.Empty, severity))
+            .Where(rule => rule.MatchesAudit(request.EventType, request.RequestPath, sourceIp ?? string.Empty, severity))
             .ToList();
 
         var audit = new SecurityAuditEvent(

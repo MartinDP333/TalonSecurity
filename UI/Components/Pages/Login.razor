@@ -62,7 +62,7 @@ else
     {
         loading = true; error = null; tenants = await Api.GetAvailableTenantsAsync(model.UserName, model.Password); loading = false;
         if (tenants is null) error = "Invalid username or password.";
-        else if (tenants.Count == 0) error = "This account has no active tenant memberships.";
+        else if (tenants.Count == 0) error = "Credentials are valid, but this account has no active tenant memberships. Ask a platform administrator to add the account to a tenant.";
         else
         {
             var hostname = new Uri(Navigation.Uri).Host;
@@ -77,7 +77,15 @@ else
         var selectedHostname = tenants?.FirstOrDefault(tenant => string.Equals(tenant.TenantName, selectedTenant, StringComparison.Ordinal))?.Hostname;
         var result = await Api.LoginAsync(model.UserName, model.Password, selectedTenant, selectedHostname);
         loggingIn = false;
-        if (result is null) { error = "Login failed."; return; }
+        if (result is null)
+        {
+            error = Api.AdminLoginVerificationPending
+                ? "Your sign-in is pending email verification. Check the email registered for this account and enter the six-digit code."
+                : "Login failed.";
+            if (Api.AdminLoginVerificationPending && Api.PendingAdminLoginVerificationId is { } verificationId)
+                Navigation.NavigateTo($"/verify-admin-login?id={Uri.EscapeDataString(verificationId)}");
+            return;
+        }
         Navigation.NavigateTo("/threatlogs");
     }
 

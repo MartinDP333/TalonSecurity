@@ -31,13 +31,15 @@ public sealed class AuditEventAlertRuleApiTests : IClassFixture<TenantIsolationA
                     "High authorization audit email",
                     "AttackTypeExact:AuthorizationFailure",
                     "alpha-audit-alerts@example.test",
-                    "High,Critical"));
+                    "High,Critical",
+                    "Audit"));
                 db.AlertRules.Add(new AlertRule(
                     TenantIsolationApiFactory.BetaId,
                     "Beta only rule",
                     "Any",
                     "beta-alerts@example.test",
-                    "Any"));
+                    "Any",
+                    "Both"));
                 await db.SaveChangesAsync();
             }
         }
@@ -88,5 +90,12 @@ public sealed class AuditEventAlertRuleApiTests : IClassFixture<TenantIsolationA
         Assert.False(queued.IsSent);
         Assert.False(await resultDb.Notifications.IgnoreQueryFilters()
             .AnyAsync(x => x.TenantId == TenantIsolationApiFactory.BetaId && x.Destination == "beta-alerts@example.test"));
+        var auditOnlyRule = await resultDb.AlertRules.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(x => x.TenantId == TenantIsolationApiFactory.AlphaId && x.EventSources == "Audit");
+        Assert.True(auditOnlyRule.MatchesAudit("AuthorizationFailure", "/admin/settings", "203.0.113.101", SeverityLevel.High));
+        Assert.False(auditOnlyRule.Matches("AuthorizationFailure", "/admin/settings", "203.0.113.101", SeverityLevel.High));
+        var bothRule = new AlertRule(TenantIsolationApiFactory.AlphaId, "Both sources", "Any", eventSources: "Both");
+        Assert.True(bothRule.MatchesAudit("AuthorizationFailure", "/admin/settings", "203.0.113.101", SeverityLevel.High));
+        Assert.True(bothRule.Matches("SQL Injection", "/", "203.0.113.101", SeverityLevel.High));
     }
 }

@@ -22,9 +22,29 @@ public sealed class SecurityAuditLogger
     public async Task WriteAsync(string eventType, string category, string? details = null, int? statusCode = null, string? userName = null, Guid? tenantId = null, CancellationToken ct = default)
     {
         var context = _http.HttpContext;
-        var sourceIp = API.ClientIpAddress.Get(context ?? new DefaultHttpContext());
+        var sourceIp = context?.Items.TryGetValue("VerifiedLoginSourceIp", out var verifiedSourceIp) == true
+            && verifiedSourceIp is string verifiedIp && !string.IsNullOrWhiteSpace(verifiedIp)
+                ? verifiedIp
+                : API.ClientIpAddress.Get(context ?? new DefaultHttpContext());
         var countryCode = _geoIp.LookupCountryCode(sourceIp);
         var severity = Classify(eventType, category, statusCode);
+
+        var resolvedTenantId = tenantId ?? _tenant.TenantId ?? SystemTenantId;
+
+        if (eventType == "LoginSuccess" && context?.Items.TryGetValue("AdminLoginVerified", out var adminLogin) == true
+            && adminLogin is true && !string.IsNullOrWhiteSpace(userName) && !string.IsNullOrWhiteSpace(sourceIp))
+        {
+            var isNewTenantUserIp = !await _db.SecurityAuditEvents.IgnoreQueryFilters().AsNoTracking()
+                .AnyAsync(x => x.TenantId == resolvedTenantId
+                    && x.UserName == userName
+                    && x.SourceIp == sourceIp
+                    && x.EventType == "LoginSuccess", ct);
+            if (isNewTenantUserIp)
+            {
+                severity = SeverityLevel.High;
+                details = $"{details}; first successful admin login for this account from this IP in this tenant.";
+            }
+        }
 
         if (eventType == "LoginFailure" && !string.IsNullOrWhiteSpace(sourceIp))
         {
@@ -39,7 +59,6 @@ public sealed class SecurityAuditLogger
             details = $"{details}; failed attempts from source IP in last 15m: {totalFailures}";
         }
 
-        var resolvedTenantId = tenantId ?? _tenant.TenantId ?? SystemTenantId;
         using var tenantScope = _tenant.UseTenant(resolvedTenantId);
         var audit = new SecurityAuditEvent(
             resolvedTenantId,
@@ -57,6 +76,23 @@ public sealed class SecurityAuditLogger
         try
         {
             _db.SecurityAuditEvents.Add(audit);
+
+            if (eventType == "LoginSuccess" && severity >= SeverityLevel.High)
+            {
+                var matchingRules = await _db.AlertRules
+                    .Where(rule => rule.TenantId == resolvedTenantId && rule.IsEnabled)
+                    .ToListAsync(ct);
+                var matchingRecipient = matchingRules
+                    .Where(rule => rule.MatchesAudit(eventType, audit.RequestPath, sourceIp ?? string.Empty, severity))
+                    .Select(rule => rule.NotificationEmail)
+                    .FirstOrDefault(email => !string.IsNullOrWhiteSpace(email));
+                if (matchingRecipient is not null)
+                {
+                    _db.Notifications.Add(new Notification(resolvedTenantId, matchingRecipient,
+                        $"High-severity security audit event: {eventType} for admin {audit.UserName ?? "unknown"} from {sourceIp}."));
+                }
+            }
+
             await _db.SaveChangesAsync(ct);
         }
         catch (Exception ex)

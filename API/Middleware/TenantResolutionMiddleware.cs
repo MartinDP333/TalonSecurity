@@ -19,6 +19,7 @@ public sealed class TenantResolutionMiddleware
     {
         if (context.Request.Path.StartsWithSegments("/api/auth/login")
             || context.Request.Path.StartsWithSegments("/api/auth/available-tenants")
+            || context.Request.Path.StartsWithSegments("/api/auth/admin-login-verification/confirm")
             || context.Request.Path.StartsWithSegments("/api/health"))
         {
             await _next(context);

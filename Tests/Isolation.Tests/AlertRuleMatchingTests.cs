@@ -30,6 +30,26 @@ public sealed class AlertRuleMatchingTests
     }
 
     [Fact]
+    public void Threat_only_rule_does_not_match_audit_event()
+    {
+        var rule = new AlertRule(TenantId, "threat only", "Any", eventSources: "Threat");
+        Assert.True(rule.Matches("SQL Injection", "/admin", "203.0.113.9", SeverityLevel.High));
+        Assert.False(rule.MatchesAudit("AdminLoginSuccess", "/admin", "203.0.113.9", SeverityLevel.High));
+    }
+
+    [Fact]
+    public void Audit_only_rule_does_not_match_threat_and_both_matches_either()
+    {
+        var auditOnly = new AlertRule(TenantId, "audit only", "Any", eventSources: "Audit");
+        Assert.False(auditOnly.Matches("SQL Injection", "/admin", "203.0.113.9", SeverityLevel.High));
+        Assert.True(auditOnly.MatchesAudit("AdminLoginSuccess", "/admin", "203.0.113.9", SeverityLevel.High));
+
+        var both = new AlertRule(TenantId, "both", "Any", eventSources: "Both");
+        Assert.True(both.Matches("SQL Injection", "/admin", "203.0.113.9", SeverityLevel.High));
+        Assert.True(both.MatchesAudit("AdminLoginSuccess", "/admin", "203.0.113.9", SeverityLevel.High));
+    }
+
+    [Fact]
     public void Any_severity_filter_matches_every_severity()
     {
         var rule = new AlertRule(TenantId, "all severities", "Any");

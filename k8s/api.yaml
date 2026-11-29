@@ -62,6 +62,32 @@ spec:
             secretKeyRef:
               name: talon-secrets
               key: RABBITMQ_DEFAULT_PASS
+        - name: Email__SmtpHost
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_SMTP_HOST
+        - name: Email__SmtpPort
+          value: "587"
+        - name: Email__SmtpUser
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_SMTP_USER
+              optional: true
+        - name: Email__SmtpPassword
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_SMTP_PASSWORD
+              optional: true
+        - name: Email__From
+          valueFrom:
+            secretKeyRef:
+              name: talon-smtp
+              key: EMAIL_FROM
+        - name: Email__EnableSsl
+          value: "true"
         - name: GeoIP__DatabasePath
           value: /geoip/GeoLite2-Country.mmdb
         volumeMounts:

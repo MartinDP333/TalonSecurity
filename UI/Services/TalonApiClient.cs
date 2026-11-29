@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Components;
+﻿using Microsoft.AspNetCore.Components;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 
@@ -128,7 +128,25 @@ public sealed class TalonApiClient
     }
 
     public bool SessionExpired { get; private set; }
-    public async Task<bool> CreateAdminUserAsync(string userName, string password, CancellationToken ct = default) => await AdminPost("api/platform-admin/users", new { userName, password }, ct);
+    public async Task<bool> CreateAdminUserAsync(string userName, string password, string email, CancellationToken ct = default) => await AdminPost("api/platform-admin/users", new { userName, password, email }, ct);
+    public async Task<bool> UpdateAdminUserEmailAsync(string userName, string email, CancellationToken ct = default)
+    {
+        var c = Authenticated();
+        if (c is null) return false;
+        using var r = await c.PutAsJsonAsync($"api/platform-admin/users/{Uri.EscapeDataString(userName)}/email", new { email }, ct);
+        if (!r.IsSuccessStatusCode) await AuthFailedAsync(r);
+        return r.IsSuccessStatusCode;
+    }
+    public async Task<int?> ForgetAdminIpsAsync(string userName, CancellationToken ct = default)
+    {
+        var c = Authenticated();
+        if (c is null) return null;
+        using var r = await c.PostAsync($"api/platform-admin/users/{Uri.EscapeDataString(userName)}/forget-admin-ips", null, ct);
+        if (!r.IsSuccessStatusCode) { await AuthFailedAsync(r); return null; }
+        var result = await r.Content.ReadFromJsonAsync<ForgetAdminIpsResponse>(cancellationToken: ct);
+        return result?.RemovedIpCount;
+    }
+    public sealed record ForgetAdminIpsResponse(string UserName, int RemovedIpCount);
     public async Task<bool> CreateAdminTenantAsync(string name, string ownerUserName, CancellationToken ct = default) => await AdminPost("api/platform-admin/tenants", new { name, ownerUserName }, ct);
     public async Task<bool> AddAdminMembershipAsync(Guid tenantId, string userName, string role, CancellationToken ct = default) => await AdminPost("api/platform-admin/memberships", new { tenantId, userName, role }, ct);
     public async Task<bool> UpdateAdminMembershipAsync(Guid tenantId, string userName, string role, CancellationToken ct = default)
@@ -188,11 +206,11 @@ public sealed class TalonApiClient
         return await r.Content.ReadFromJsonAsync<List<AlertRuleView>>(cancellationToken: ct);
     }
 
-    public async Task<bool> CreateAlertRuleAsync(string ruleName, string triggerCondition, string? notificationEmail = null, string severityFilter = "Any", CancellationToken ct = default)
+    public async Task<bool> CreateAlertRuleAsync(string ruleName, string triggerCondition, string? notificationEmail = null, string severityFilter = "Any", string eventSources = "Threat", CancellationToken ct = default)
     {
         var c = Authenticated();
         if (c is null) return false;
-        using var r = await c.PostAsJsonAsync("api/alert-rules", new { ruleName, triggerCondition, notificationEmail, severityFilter }, ct);
+        using var r = await c.PostAsJsonAsync("api/alert-rules", new { ruleName, triggerCondition, notificationEmail, severityFilter, eventSources }, ct);
         if (!r.IsSuccessStatusCode) await AuthFailedAsync(r);
         return r.IsSuccessStatusCode;
     }
@@ -230,8 +248,47 @@ public sealed class TalonApiClient
         return r.IsSuccessStatusCode;
     }
 
+    public async Task<LoginResponse?> ConfirmAdminLoginAsync(string verificationId, string code, CancellationToken ct = default)
+    {
+        var client = _factory.CreateClient("TalonApi");
+        var response = await client.PostAsJsonAsync("api/auth/admin-login-verification/confirm", new { verificationId, code }, ct);
+        if (!response.IsSuccessStatusCode) return null;
+        var result = await response.Content.ReadFromJsonAsync<AdminLoginConfirmationResponse>(cancellationToken: ct);
+        if (result is null) return null;
+        var login = new LoginResponse(result.AccessToken, result.TenantId, result.TenantName, result.Role,
+            result.IsPlatformAdmin, result.Hostname, result.SiteTenantId);
+        await _auth.SetAsync(login);
+        return login;
+    }
+
+    public string? PendingAdminLoginVerificationId { get; private set; }
+    public bool AdminLoginVerificationPending { get; private set; }
+
     public async Task<LoginResponse?> LoginAsync(string u, string p, string tenant, string? hostname = null, CancellationToken ct = default)
-        => await Authenticate("api/auth/login", new { userName = u, password = p, tenantName = tenant, hostname = hostname ?? HostnameForRequest() }, ct);
+    {
+        AdminLoginVerificationPending = false;
+        PendingAdminLoginVerificationId = null;
+        var client = _factory.CreateClient("TalonApi");
+        hostname ??= HostnameForRequest();
+        if (!string.IsNullOrWhiteSpace(hostname)) client.DefaultRequestHeaders.Host = hostname;
+        using var response = await client.PostAsJsonAsync("api/auth/login", new { userName = u, password = p, tenantName = tenant, hostname }, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.Accepted)
+        {
+            var pending = await response.Content.ReadFromJsonAsync<AdminLoginVerificationPendingResponse>(cancellationToken: ct);
+            AdminLoginVerificationPending = pending is not null;
+            PendingAdminLoginVerificationId = pending?.VerificationId;
+            return null;
+        }
+        if (!response.IsSuccessStatusCode) return null;
+        var login = await response.Content.ReadFromJsonAsync<LoginResponse>(cancellationToken: ct);
+        if (login is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(hostname) && !string.Equals(hostname, login.Hostname, StringComparison.OrdinalIgnoreCase))
+                login = login with { Hostname = hostname };
+            await _auth.SetAsync(login);
+        }
+        return login;
+    }
 
     public async Task<LoginResponse?> SwitchTenantAsync(string tenant, string? hostname = null, CancellationToken ct = default)
         => await Authenticate("api/auth/switch-tenant", new { tenantName = tenant, hostname = hostname ?? HostnameForRequest() }, ct);
@@ -387,13 +444,15 @@ public sealed class TalonApiClient
     }
 
     public sealed record PlatformAdminOverview(IReadOnlyList<AdminUser> Users, IReadOnlyList<AdminTenant> Tenants, IReadOnlyList<AdminMembership> Memberships, IReadOnlyList<string> Roles);
-    public sealed record AdminUser(Guid Id, string UserName, bool IsPlatformAdmin);
+    public sealed record AdminUser(Guid Id, string UserName, bool IsPlatformAdmin, string? Email = null);
     public sealed record AdminTenant(Guid Id, string Name);
     public sealed record AdminMembership(Guid TenantId, string TenantName, string UserName, string Role, bool IsActive);
     public sealed record AvailableTenant(Guid TenantId, string TenantName, string Role, string? Hostname = null);
     public sealed record MemberView(string UserName, string Role, bool IsActive, Guid TenantId);
-    public sealed record AlertRuleView(Guid Id, string RuleName, string TriggerCondition, string Severity, string SeverityFilter, string? NotificationEmail, bool IsEnabled);
+    public sealed record AlertRuleView(Guid Id, string RuleName, string TriggerCondition, string EventSources, string SeverityFilter, string? NotificationEmail, bool IsEnabled);
     public sealed record LoginResponse(string AccessToken, Guid TenantId, string TenantName, string Role, bool IsPlatformAdmin, string? Hostname = null, Guid SiteTenantId = default);
+    public sealed record AdminLoginConfirmationResponse(string Status, string AccessToken, Guid TenantId, string TenantName, string Role, bool IsPlatformAdmin, string Hostname, Guid SiteTenantId);
+    public sealed record AdminLoginVerificationPendingResponse(string VerificationId, string TenantName, string UserName, string SourceIp, DateTime ExpiresAt);
     public sealed record TimelineItem(Guid Id, string RecordType, DateTime OccurredAt, string EventType, string? SourceIp, string CountryCode, string HttpMethod, int? StatusCode, string RequestPath, int Severity, int? HitCount, string? Details);
     public sealed record PriorityNotification(Guid Id, Guid TenantId, string TenantName, string RecordType, string EventType, int Severity, string? SourceIp, string RequestPath, string Details, DateTime OccurredAt, bool IsRead);
     public sealed record ThreatLogView(Guid Id, string SourceIp, string RequestPath, string AttackType, int Severity, int HitCount, DateTime FirstSeenAt, DateTime LastSeenAt, string CountryCode);

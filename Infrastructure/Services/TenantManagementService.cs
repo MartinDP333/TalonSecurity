@@ -21,7 +21,7 @@ public sealed class TenantManagementService : IPlatformAdminService, ITenantCata
     public async Task<IReadOnlyList<UserAccountListItem>> GetUsersAsync(CancellationToken ct = default)
         => await _db.UserAccounts.IgnoreQueryFilters().AsNoTracking()
             .OrderBy(u => u.UserName)
-            .Select(u => new UserAccountListItem(u.Id, u.UserName, u.IsPlatformAdmin))
+            .Select(u => new UserAccountListItem(u.Id, u.UserName, u.IsPlatformAdmin, u.Email))
             .ToListAsync(ct);
 
     public async Task<IReadOnlyList<TenantListItem>> GetTenantsAsync(CancellationToken ct = default)
@@ -30,16 +30,29 @@ public sealed class TenantManagementService : IPlatformAdminService, ITenantCata
             .Select(t => new TenantListItem(t.Id, t.Name))
             .ToListAsync(ct);
 
-    public async Task<UserAccountListItem?> CreateUserAsync(string userName, string password, bool isPlatformAdmin = false, CancellationToken ct = default)
+    public async Task<UserAccountListItem?> CreateUserAsync(string userName, string password, bool isPlatformAdmin = false, string? email = null, CancellationToken ct = default)
     {
         if (await _db.UserAccounts.IgnoreQueryFilters().AnyAsync(u => u.UserName == userName, ct))
             return null;
+        if (!string.IsNullOrWhiteSpace(email) && (!System.Net.Mail.MailAddress.TryCreate(email, out _) || email.Length > 320))
+            throw new ArgumentException("Email must be valid and 320 characters or fewer.", nameof(email));
 
-        var user = new UserAccount(userName, PasswordService.Hash(password), isPlatformAdmin);
+        var user = new UserAccount(userName, PasswordService.Hash(password), isPlatformAdmin, email);
         _db.UserAccounts.Add(user);
         await _db.SaveChangesAsync(ct);
 
-        return new UserAccountListItem(user.Id, user.UserName, user.IsPlatformAdmin);
+        return new UserAccountListItem(user.Id, user.UserName, user.IsPlatformAdmin, user.Email);
+    }
+
+    public async Task<UserAccountListItem?> UpdateUserEmailAsync(string userName, string email, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(email) || email.Length > 320 || !System.Net.Mail.MailAddress.TryCreate(email, out _))
+            throw new ArgumentException("Email must be valid and 320 characters or fewer.", nameof(email));
+        var user = await _db.UserAccounts.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.UserName == userName, ct);
+        if (user is null) return null;
+        user.SetEmail(email);
+        await _db.SaveChangesAsync(ct);
+        return new UserAccountListItem(user.Id, user.UserName, user.IsPlatformAdmin, user.Email);
     }
 
     public async Task<TenantListItem?> CreateTenantAsync(string tenantName, string ownerUserName, CancellationToken ct = default)
@@ -120,6 +133,34 @@ public sealed class TenantManagementService : IPlatformAdminService, ITenantCata
         await _db.SaveChangesAsync(ct);
 
         return new TenantMembershipListItem(membership.TenantId, tenantName, user.UserName, membership.Role, membership.IsActive);
+    }
+
+    public async Task<int?> ForgetAdminIpsAsync(string userName, CancellationToken ct = default)
+    {
+        var user = await _db.UserAccounts.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.UserName == userName, ct);
+        if (user is null) return null;
+
+        var membershipTenantIds = await _db.TenantMemberships.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.UserAccountId == user.Id && x.IsActive && (x.Role == "Admin" || x.Role == "PlatformAdmin"))
+            .Select(x => x.TenantId).ToListAsync(ct);
+        if (membershipTenantIds.Count == 0) return 0;
+
+        var removed = 0;
+        foreach (var tenantId in membershipTenantIds)
+        {
+            using var tenantScope = _currentTenant.UseTenant(tenantId);
+            var knownIps = await _db.AdminKnownIps.IgnoreQueryFilters()
+                .Where(x => x.TenantId == tenantId && x.UserName == userName).ToListAsync(ct);
+            removed += knownIps.Count;
+            _db.AdminKnownIps.RemoveRange(knownIps);
+
+            var pending = await _db.AdminLoginVerifications.IgnoreQueryFilters()
+                .Where(x => x.TenantId == tenantId && x.UserName == userName && x.ConfirmedAt == null).ToListAsync(ct);
+            foreach (var verification in pending) verification.Invalidate(DateTime.UtcNow);
+            await _db.SaveChangesAsync(ct);
+        }
+
+        return removed;
     }
 
     public async Task<IReadOnlyList<UserTenantListItem>> GetUserTenantsAsync(string userName, CancellationToken ct = default)
