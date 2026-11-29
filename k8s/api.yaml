@@ -88,6 +88,15 @@ spec:
               key: EMAIL_FROM
         - name: Email__EnableSsl
           value: "true"
+        - name: TrustedClientIp__SigningKey
+          valueFrom:
+            secretKeyRef:
+              name: talon-secrets
+              key: TRUSTED_CLIENT_IP_SIGNING_KEY
+        - name: TrustedClientIp__TrustedProxyNetworks
+          value: "10.244.0.0/24"
+        - name: ForwardedHeaders__KnownIPNetworks
+          value: "10.244.0.0/24"
         - name: GeoIP__DatabasePath
           value: /geoip/GeoLite2-Country.mmdb
         volumeMounts:

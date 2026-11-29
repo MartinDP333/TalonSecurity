@@ -1,4 +1,4 @@
-using Application.Interfaces;
+﻿using Application.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
 namespace API.Controllers;
@@ -51,13 +51,7 @@ public sealed class BankingController : ControllerBase
         });
     }
 
-    private string GetClientIp()
-    {
-        var forwardedFor = Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        return !string.IsNullOrWhiteSpace(forwardedFor)
-            ? forwardedFor
-            : HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
-    }
+    private string GetClientIp() => API.ClientIpAddress.Get(HttpContext) ?? "Unknown";
 
     public sealed record TransferRequest(string FromAccount, string ToAccount, decimal Amount, string? Description);
 }

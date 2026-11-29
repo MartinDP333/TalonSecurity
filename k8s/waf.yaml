@@ -30,6 +30,14 @@ spec:
           value: "http://talon-api-service:80"
         - name: PROXY
           value: "1"
+        - name: SET_REAL_IP_FROM
+          value: "10.244.0.2/32"
+        - name: REAL_IP_HEADER
+          value: "X-Forwarded-For"
+        - name: REAL_IP_PROXY_HEADER
+          value: "X-Talon-Trusted-Client-IP"
+        - name: REAL_IP_RECURSIVE
+          value: "on"
         - name: SERVER_NAME
           value: "webshop.talon.test bank.talon.test localhost"
         - name: ModSecRuleEngine
@@ -76,7 +84,7 @@ kind: Service
 metadata:
   name: talon-waf-service
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   selector:
     app: talon-waf
   ports:

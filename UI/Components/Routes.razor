@@ -1,7 +1,12 @@
+@using Microsoft.AspNetCore.Http
+@using UI.Services
+@inject IHttpContextAccessor HttpContextAccessor
+@inject BrowserClientIp BrowserClientIp
+
 <Router AppAssembly="@typeof(Program).Assembly">
     <Found Context="routeData">
-        <RouteView RouteData="@routeData" DefaultLayout="@typeof(Layout.MainLayout)" />
-        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+        <RouteView RouteData="routeData" DefaultLayout="@typeof(Layout.MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
     <NotFound>
         <LayoutView Layout="@typeof(Layout.MainLayout)">
@@ -9,3 +14,14 @@
         </LayoutView>
     </NotFound>
 </Router>
+
+@code {
+    [PersistentState]
+    public string? InitialClientIp { get; set; }
+
+    protected override void OnInitialized()
+    {
+        InitialClientIp ??= HttpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
+        BrowserClientIp.Set(InitialClientIp);
+    }
+}

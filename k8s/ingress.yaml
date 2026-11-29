@@ -2,16 +2,40 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: talon-ingress
-  annotations:
-    nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
+  annotations: {}
 spec:
   rules:
-  - http:
+  - host: webshop.talon.test
+    http:
       paths:
       - path: /api
         pathType: Prefix
         backend:
           service:
             name: talon-waf-service
+            port:
+              number: 80
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: talon-ui-service
+            port:
+              number: 80
+  - host: bank.talon.test
+    http:
+      paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: talon-waf-service
+            port:
+              number: 80
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: talon-ui-service
             port:
               number: 80
