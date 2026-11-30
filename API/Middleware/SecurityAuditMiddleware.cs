@@ -20,7 +20,8 @@ public sealed class SecurityAuditMiddleware
         var sensitive = path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/memberships", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/platform-admin", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/api/protected-sites", StringComparison.OrdinalIgnoreCase);
+            || path.StartsWith("/api/protected-sites", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/tenant-api-keys", StringComparison.OrdinalIgnoreCase);
 
         try
         {
@@ -35,6 +36,7 @@ public sealed class SecurityAuditMiddleware
         }
 
         var code = context.Response.StatusCode;
+        var routineReadCandidate = RoutineTrafficPolicy.GetRouteTemplate(context) is not null;
         var auditTenantId = tenant.TenantId;
         if (!auditTenantId.HasValue
             && context.User.Identity?.IsAuthenticated == true
@@ -45,6 +47,8 @@ public sealed class SecurityAuditMiddleware
             await audit.WriteAsync("AuthenticationFailure", "Authentication", "Request was unauthorized.", code, ct: context.RequestAborted);
         else if (code == StatusCodes.Status403Forbidden)
             await audit.WriteAsync("AuthorizationFailure", "Authorization", "Request was forbidden.", code, tenantId: auditTenantId, ct: context.RequestAborted);
+        else if (routineReadCandidate && code is >= 200 and < 300)
+            return;
         else if (!loginOrTenantLookup && (sensitive || code >= 400))
             await audit.WriteAsync("SensitiveEndpointAccess", code >= 400 ? "HttpError" : "SensitiveAccess", null, code, tenantId: auditTenantId, ct: context.RequestAborted);
         else if (shouldRecordRequest)

@@ -49,7 +49,7 @@ else
             {
                 <tr id="event-@item.Id" class="@(item.Id == selectedEventId ? "table-warning" : null)">
                     <td>@item.OccurredAt.ToLocalTime()</td>
-                    <td><span class="badge bg-secondary">@item.RecordType</span></td>
+                    <td><span class="badge @(item.RecordType == "TrafficAggregate" ? "bg-info text-dark" : "bg-secondary")">@(item.RecordType == "TrafficAggregate" ? "Traffic aggregate" : item.RecordType)</span></td>
                     <td><span class="badge @SeverityClass(item.Severity)">@SeverityName(item.Severity)</span></td>
                     <td>@item.EventType</td>
                     <td>@(string.IsNullOrWhiteSpace(item.SourceIp) ? "-" : item.SourceIp)</td>

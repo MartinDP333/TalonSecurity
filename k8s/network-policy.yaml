@@ -49,6 +49,13 @@ spec:
     - protocol: TCP
       port: 5672
   - to:
+    - podSelector:
+        matchLabels:
+          app: redis
+    ports:
+    - protocol: TCP
+      port: 6379
+  - to:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: kube-system
@@ -97,6 +104,13 @@ spec:
     ports:
     - protocol: TCP
       port: 5672
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis
+    ports:
+    - protocol: TCP
+      port: 6379
   - to:
     - namespaceSelector:
         matchLabels:
@@ -315,6 +329,9 @@ spec:
     - podSelector:
         matchLabels:
           app: talon-worker
+    - podSelector:
+        matchLabels:
+          app: talon-api
     ports:
     - protocol: TCP
       port: 6379

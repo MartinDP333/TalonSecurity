@@ -17,9 +17,10 @@ public sealed class ThreatLogsController : ControllerBase
     private readonly ITenantCatalogService _tenantCatalog;
     private readonly IThreatTelemetryService _telemetry;
     private readonly SecurityDbContext _db;
+    private readonly API.Services.RoutineTrafficAggregator _routineTraffic;
 
-    public ThreatLogsController(ICurrentTenantService tenant, ITenantCatalogService tenantCatalog, IThreatTelemetryService telemetry, SecurityDbContext db)
-        => (_tenant, _tenantCatalog, _telemetry, _db) = (tenant, tenantCatalog, telemetry, db);
+    public ThreatLogsController(ICurrentTenantService tenant, ITenantCatalogService tenantCatalog, IThreatTelemetryService telemetry, SecurityDbContext db, API.Services.RoutineTrafficAggregator routineTraffic)
+        => (_tenant, _tenantCatalog, _telemetry, _db, _routineTraffic) = (tenant, tenantCatalog, telemetry, db, routineTraffic);
 
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
@@ -29,6 +30,15 @@ public sealed class ThreatLogsController : ControllerBase
 
         var logs = await _telemetry.GetThreatLogsAsync(_tenant.TenantId.Value, cancellationToken);
         return Ok(logs);
+    }
+
+    [HttpGet("traffic-summary")]
+    public async Task<IActionResult> TrafficSummary(CancellationToken cancellationToken)
+    {
+        if (_tenant.TenantId is not Guid tenantId || tenantId == Guid.Empty) return Forbid();
+        if (!User.IsInRole("Admin") && !User.IsInRole("PlatformAdmin")) return Forbid();
+        var aggregates = await _routineTraffic.GetRecentAsync(tenantId, DateTimeOffset.UtcNow, cancellationToken);
+        return Ok(aggregates);
     }
 
     [HttpGet("audit")]
@@ -71,8 +81,13 @@ public sealed class ThreatLogsController : ControllerBase
     {
         if (!_tenant.TenantId.HasValue) return Forbid();
 
-        var result = await _telemetry.GetTimelineAsync(_tenant.TenantId.Value, type, since, cancellationToken);
-        return Ok(result);
+        var result = (await _telemetry.GetTimelineAsync(_tenant.TenantId.Value, type, since, cancellationToken)).ToList();
+        if (type is "all" or "audit")
+        {
+            var aggregates = await _routineTraffic.GetRecentAsync(_tenant.TenantId.Value, DateTimeOffset.UtcNow, cancellationToken);
+            result.AddRange(API.Services.TrafficAggregateTimelineMapper.Map(_tenant.TenantId.Value, aggregates, since));
+        }
+        return Ok(result.OrderByDescending(x => x.OccurredAt).ToList());
     }
 
     [HttpGet("notifications")]

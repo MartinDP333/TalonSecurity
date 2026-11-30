@@ -50,6 +50,8 @@ spec:
               key: MSSQL_SA_PASSWORD
         - name: ConnectionStrings__DefaultConnection
           value: "Server=db-mssql;Database=TalonSecurityDb;User Id=sa;Password=$(MSSQL_SA_PASSWORD);TrustServerCertificate=True"
+        - name: ConnectionStrings__Redis
+          value: "redis:6379"
         - name: RabbitMQ__HostName
           value: rabbitmq
         - name: RabbitMQ__UserName

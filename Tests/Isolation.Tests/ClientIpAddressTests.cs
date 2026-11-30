@@ -1,6 +1,8 @@
 using System.Net;
 using API;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Shared;
@@ -11,6 +13,29 @@ namespace Isolation.Tests;
 public sealed class ClientIpAddressTests
 {
     private const string Key = "test-client-ip-hmac-key-at-least-32-characters";
+
+    [Fact]
+    public void Routine_traffic_policy_only_selects_authenticated_successful_safe_get_routes()
+    {
+        var routine = CreateContext("10.244.0.17");
+        routine.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("test"));
+        routine.Items["SiteTenantId"] = Guid.NewGuid();
+        routine.Request.Method = "GET";
+        routine.Request.Path = "/api/catalog/items";
+        routine.Response.StatusCode = StatusCodes.Status200OK;
+        routine.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask,
+            RoutePatternFactory.Parse("/api/catalog/items"), 0, EndpointMetadataCollection.Empty, "catalog-items"));
+        Assert.Equal("/api/catalog/items", API.Services.RoutineTrafficPolicy.GetRouteTemplate(routine));
+
+        routine.Request.Method = "POST";
+        Assert.Null(API.Services.RoutineTrafficPolicy.GetRouteTemplate(routine));
+        routine.Request.Method = "GET";
+        routine.Request.Path = "/api/platform-admin/users";
+        Assert.Null(API.Services.RoutineTrafficPolicy.GetRouteTemplate(routine));
+        routine.Request.Path = "/api/catalog/items";
+        routine.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        Assert.Null(API.Services.RoutineTrafficPolicy.GetRouteTemplate(routine));
+    }
 
     [Fact]
     public void Uses_signed_client_address_from_trusted_ui_peer()
