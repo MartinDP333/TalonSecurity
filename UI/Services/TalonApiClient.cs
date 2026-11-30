@@ -1,6 +1,9 @@
 ﻿using Microsoft.AspNetCore.Components;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Globalization;
+using Shared;
+
 
 namespace UI.Services;
 
@@ -9,14 +12,18 @@ public sealed class TalonApiClient
     private readonly IHttpClientFactory _factory;
     private readonly UiAuthState _auth;
     private readonly NavigationManager _navigationManager;
+    private readonly ClientIpCircuitState _clientIp;
+    private readonly string? _trustedClientIpSigningKey;
+
     private AvailableTenant? _siteTenant;
 
-    public TalonApiClient(IHttpClientFactory factory, UiAuthState auth, NavigationManager navigationManager)
-        => (_factory, _auth, _navigationManager) = (factory, auth, navigationManager);
+    public TalonApiClient(IHttpClientFactory factory, UiAuthState auth, NavigationManager navigationManager, ClientIpCircuitState clientIp, IConfiguration configuration)
+        => (_factory, _auth, _navigationManager, _clientIp, _trustedClientIpSigningKey)
+            = (factory, auth, navigationManager, clientIp, configuration["TrustedClientIp:SigningKey"]);
 
     public async Task<IReadOnlyList<AvailableTenant>?> GetAvailableTenantsAsync(string u, string p, string? hostname = null, CancellationToken ct = default)
     {
-        var client = _factory.CreateClient("TalonApi");
+        var client = CreateApiClient();
         hostname ??= HostnameForRequest();
         if (!string.IsNullOrWhiteSpace(hostname)) client.DefaultRequestHeaders.Host = hostname;
         var response = await client.PostAsJsonAsync("api/auth/available-tenants", new { userName = u, password = p, hostname }, ct);
@@ -250,7 +257,7 @@ public sealed class TalonApiClient
 
     public async Task<LoginResponse?> ConfirmAdminLoginAsync(string verificationId, string code, CancellationToken ct = default)
     {
-        var client = _factory.CreateClient("TalonApi");
+        var client = CreateApiClient();
         var response = await client.PostAsJsonAsync("api/auth/admin-login-verification/confirm", new { verificationId, code }, ct);
         if (!response.IsSuccessStatusCode) return null;
         var result = await response.Content.ReadFromJsonAsync<AdminLoginConfirmationResponse>(cancellationToken: ct);
@@ -268,7 +275,7 @@ public sealed class TalonApiClient
     {
         AdminLoginVerificationPending = false;
         PendingAdminLoginVerificationId = null;
-        var client = _factory.CreateClient("TalonApi");
+        var client = CreateApiClient();
         hostname ??= HostnameForRequest();
         if (!string.IsNullOrWhiteSpace(hostname)) client.DefaultRequestHeaders.Host = hostname;
         using var response = await client.PostAsJsonAsync("api/auth/login", new { userName = u, password = p, tenantName = tenant, hostname }, ct);
@@ -295,7 +302,7 @@ public sealed class TalonApiClient
 
     private async Task<LoginResponse?> Authenticate(string path, object body, CancellationToken ct)
     {
-        var c = _factory.CreateClient("TalonApi");
+        var c = CreateApiClient();
         var hostname = HostnameFromBody(body) ?? HostnameForRequest();
         if (!string.IsNullOrWhiteSpace(hostname)) c.DefaultRequestHeaders.Host = hostname;
         if (path.Contains("switch"))
@@ -433,11 +440,28 @@ public sealed class TalonApiClient
         return r.IsSuccessStatusCode;
     }
 
+    private HttpClient CreateApiClient()
+    {
+        var client = _factory.CreateClient("TalonApi");
+        if (!string.IsNullOrWhiteSpace(_trustedClientIpSigningKey) && _clientIp.IpAddress is { } address)
+        {
+            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            client.DefaultRequestHeaders.Remove(TrustedClientIpProof.IpHeader);
+            client.DefaultRequestHeaders.Remove(TrustedClientIpProof.TimestampHeader);
+            client.DefaultRequestHeaders.Remove(TrustedClientIpProof.SignatureHeader);
+            client.DefaultRequestHeaders.Add(TrustedClientIpProof.IpHeader, address);
+            client.DefaultRequestHeaders.Add(TrustedClientIpProof.TimestampHeader, timestamp.ToString(CultureInfo.InvariantCulture));
+            client.DefaultRequestHeaders.Add(TrustedClientIpProof.SignatureHeader,
+                TrustedClientIpProof.Sign(address, timestamp, _trustedClientIpSigningKey));
+        }
+        return client;
+    }
+
     private HttpClient? Authenticated()
     {
         var t = _auth.AccessToken;
         if (string.IsNullOrWhiteSpace(t)) return null;
-        var c = _factory.CreateClient("TalonApi");
+        var c = CreateApiClient();
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", t);
         SetTenantHost(c);
         return c;

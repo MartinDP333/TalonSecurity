@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Infrastructure.Services;
 
-public sealed class GeoIpCountryLookup : IDisposable
+public sealed class GeoIpCountryLookup : ICountryCodeLookup, IDisposable
 {
     private readonly ILogger<GeoIpCountryLookup> _logger;
     private readonly string? _databasePath;

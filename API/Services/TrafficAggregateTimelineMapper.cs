@@ -7,7 +7,7 @@ namespace API.Services;
 
 public static class TrafficAggregateTimelineMapper
 {
-    public static IReadOnlyList<TimelineEntry> Map(Guid tenantId, IEnumerable<RoutineTrafficAggregate> aggregates, DateTime? since = null)
+    public static IReadOnlyList<TimelineEntry> Map(Guid tenantId, IEnumerable<TrafficAggregateItem> aggregates, DateTime? since = null)
     {
         var filtered = aggregates.Where(item => !since.HasValue || item.MinuteUtc.UtcDateTime >= since.Value.ToUniversalTime());
         return filtered.Select(item => new TimelineEntry(
@@ -27,7 +27,7 @@ public static class TrafficAggregateTimelineMapper
             .ToArray();
     }
 
-    private static Guid CreateStableId(Guid tenantId, RoutineTrafficAggregate item)
+    private static Guid CreateStableId(Guid tenantId, TrafficAggregateItem item)
     {
         var seed = $"{tenantId:N}|{item.MinuteUtc:O}|{item.RouteTemplate}|{item.StatusClass}";
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(seed));

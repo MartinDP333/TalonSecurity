@@ -144,7 +144,11 @@ public sealed class AdminFirstSeenIpTests : IClassFixture<TenantIsolationApiFact
             var logger = new CapturingLogger();
             var audit = new SecurityAuditLogger(
                 services.GetRequiredService<SecurityDbContext>(), tenant, httpAccessor, logger,
-                services.GetRequiredService<GeoIpCountryLookup>());
+                services.GetRequiredService<GeoIpCountryLookup>(),
+                new AuditSeverityClassifier(),
+                services.GetRequiredService<ILoginAuditSeverityEnricher>(),
+                services.GetRequiredService<IAuditNotificationQueue>(),
+                new AuditRequestContextResolver());
             await audit.WriteAsync("LoginSuccess", "Authentication", "Admin signed in", 200,
                 "alpha-user", TenantIsolationApiFactory.AlphaId);
             Assert.Empty(logger.Errors);

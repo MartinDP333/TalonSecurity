@@ -8,6 +8,9 @@ using Domain.Enums;
 using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
+using MassTransit;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -43,8 +46,9 @@ public sealed class TenantIsolationApiFactory : WebApplicationFactory<API.ApiAss
         var beta = new Tenant(BetaId, "Beta");
         var alphaUser = new UserAccount("alpha-user", "not-used", isPlatformAdmin: true, email: "alpha-admin@example.test");
         var betaUser = new UserAccount("beta-user", Application.Services.PasswordService.Hash("BetaViewerPassword!2026"), email: "beta-user@example.test");
+        var unassignedUser = new UserAccount("unassigned-user", Application.Services.PasswordService.Hash("UnassignedPassword!2026"), email: "unassigned-user@example.test");
         Database.Tenants.AddRange(alpha, beta);
-        Database.UserAccounts.AddRange(alphaUser, betaUser);
+        Database.UserAccounts.AddRange(alphaUser, betaUser, unassignedUser);
         Database.TenantMemberships.AddRange(
             new TenantMembership(AlphaId, alphaUser.Id, "Admin"),
             new TenantMembership(BetaId, alphaUser.Id, "Admin"),
@@ -74,14 +78,27 @@ public sealed class TenantIsolationApiFactory : WebApplicationFactory<API.ApiAss
             ["TenantResolution:UseProtectedSites"] = "true",
             ["TenantResolution:AllowHeaderForTesting"] = "false",
             ["GeoIP:DatabasePath"] = string.Empty,
+            ["TrustedClientIp:SigningKey"] = "test-only-trusted-ip-signing-key-at-least-32-bytes",
+            ["TrustedClientIp:TrustedUiPodCidr"] = "10.244.0.0/24",
+            ["TrustedClientIp:TrustedProxyCidr"] = "10.244.0.0/24",
             ["Database:SkipMigrations"] = "true",
             ["Bootstrap:SkipSeeding"] = "true"
         }));
         builder.ConfigureTestServices(services =>
         {
+            services.AddTransient<IStartupFilter, TestClientIpStartupFilter>();
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton<ITrustedClientIpResolver>(sp => new TrustedClientIpResolver(
+                Microsoft.Extensions.Options.Options.Create(new TrustedClientIpOptions
+                {
+                    SigningKey = "test-only-trusted-ip-signing-key-at-least-32-bytes",
+                    TrustedUiPodCidr = "10.244.0.0/24"
+                }), sp.GetRequiredService<TimeProvider>()));
             services.RemoveAll<IHostedService>();
             services.RemoveAll<IConnectionMultiplexer>();
             services.AddSingleton(Moq.Mock.Of<IConnectionMultiplexer>());
+            services.RemoveAll<IPublishEndpoint>();
+            services.AddSingleton(Moq.Mock.Of<IPublishEndpoint>());
             services.RemoveAll<IEmailSender>();
             services.AddSingleton<FakeEmailSender>();
             services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<FakeEmailSender>());
@@ -108,6 +125,28 @@ public sealed class TenantIsolationApiFactory : WebApplicationFactory<API.ApiAss
                 };
             });
         });
+    }
+
+    private sealed class TestClientIpStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            => app =>
+            {
+                app.Use(async (context, continuation) =>
+                {
+                    if (System.Net.IPAddress.TryParse(context.Request.Headers["X-Test-Remote-IP"].FirstOrDefault(), out var address))
+                        context.Connection.RemoteIpAddress = address;
+                    if (context.Request.Path == "/client-ip")
+                    {
+                        await context.Response.WriteAsync(context.Items.TryGetValue("BrowserClientIp", out var clientIp)
+                            ? clientIp?.ToString() ?? string.Empty
+                            : "127.0.0.1");
+                        return;
+                    }
+                    await continuation();
+                });
+                next(app);
+            };
     }
 
     public sealed class FakeEmailSender : IEmailSender

@@ -11,7 +11,7 @@ public sealed class RoutineTrafficMiddleware
     public RoutineTrafficMiddleware(RequestDelegate next, ILogger<RoutineTrafficMiddleware> logger)
         => (_next, _logger) = (next, logger);
 
-    public async Task InvokeAsync(HttpContext context, RoutineTrafficAggregator aggregator, ICurrentTenantService tenant)
+    public async Task InvokeAsync(HttpContext context, ITrafficAggregationService aggregator, ICurrentTenantService tenant)
     {
         await _next(context);
         var route = RoutineTrafficPolicy.GetRouteTemplate(context);

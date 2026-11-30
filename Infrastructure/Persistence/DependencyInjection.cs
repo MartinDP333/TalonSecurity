@@ -19,6 +19,9 @@ public static class DependencyInjection
             options.UseSqlServer(connectionString));
 
         services.AddScoped<IIpReputationRepository, IpReputationRepository>();
+        services.AddScoped<IThreatLogStore, ThreatLogStore>();
+        services.AddScoped<IThreatRuleEvaluator, ThreatRuleEvaluator>();
+        services.AddScoped<ICountryCodeLookup>(sp => sp.GetRequiredService<GeoIpCountryLookup>());
         services.AddScoped<ITenantApiKeyService, TenantApiKeyService>();
         services.AddSingleton(sp => new GeoIpCountryLookup(
             sp.GetRequiredService<ILogger<GeoIpCountryLookup>>(),

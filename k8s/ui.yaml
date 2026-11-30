@@ -23,6 +23,13 @@ spec:
         env:
         - name: TalonApi__BaseUrl
           value: "http://talon-waf-service/"
+        - name: TrustedClientIp__TrustedProxyCidr
+          value: "10.244.0.0/24"
+        - name: TrustedClientIp__SigningKey
+          valueFrom:
+            secretKeyRef:
+              name: talon-client-ip-secret
+              key: TRUSTED_CLIENT_IP_SIGNING_KEY
 ---
 apiVersion: v1
 kind: Service

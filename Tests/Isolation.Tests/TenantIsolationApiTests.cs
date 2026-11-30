@@ -75,7 +75,7 @@ public sealed class TenantIsolationApiTests : IClassFixture<TenantIsolationApiFa
     public async Task User_cannot_select_tenant_without_active_membership()
     {
         using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        var token = TenantIsolationApiFactory.CreateToken("beta-user", TenantIsolationApiFactory.BetaId,
+        var token = TenantIsolationApiFactory.CreateToken("unassigned-user", TenantIsolationApiFactory.BetaId,
             TenantIsolationApiFactory.BetaId, "bank.talon.test", role: "Viewer");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         client.DefaultRequestHeaders.Host = "bank.talon.test";

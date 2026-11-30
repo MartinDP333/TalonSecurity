@@ -79,7 +79,10 @@ services:
     environment:
       ASPNETCORE_URLS: http://+:8080
       ASPNETCORE_ENVIRONMENT: Development
+      TrustedClientIp__SigningKey: ${TRUSTED_CLIENT_IP_SIGNING_KEY:-}
+      TrustedClientIp__TrustedUiPodCidr: 10.244.0.0/24
       ConnectionStrings__DefaultConnection: Server=db-mssql;Database=TalonSecurityDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True
+      ConnectionStrings__Redis: redis:6379
       RabbitMQ__HostName: rabbitmq
       RabbitMQ__UserName: ${RABBITMQ_DEFAULT_USER}
       RabbitMQ__Password: ${RABBITMQ_DEFAULT_PASS}
@@ -89,6 +92,20 @@ services:
     depends_on:
       - db-mssql
       - rabbitmq
+      - redis
+    networks:
+      - talon_internal
+
+  ui:
+    build:
+      context: .
+      dockerfile: UI/Dockerfile
+    environment:
+      TalonApi__BaseUrl: http://waf/
+      TrustedClientIp__SigningKey: ${TRUSTED_CLIENT_IP_SIGNING_KEY:-}
+      TrustedClientIp__TrustedProxyCidr: 172.16.0.0/12
+    depends_on:
+      - waf
     networks:
       - talon_internal
 

@@ -1,12 +1,11 @@
 using System.Globalization;
 using System.Text;
+using Application.Interfaces;
 using StackExchange.Redis;
 
 namespace API.Services;
 
-public sealed record RoutineTrafficAggregate(DateTimeOffset MinuteUtc, string RouteTemplate, string StatusClass, long Count);
-
-public sealed class RoutineTrafficAggregator
+public sealed class RoutineTrafficAggregator : ITrafficAggregationService
 {
     private const int RetainedMinutes = 60;
     private static readonly TimeSpan BucketExpiry = TimeSpan.FromDays(2);
@@ -14,10 +13,10 @@ public sealed class RoutineTrafficAggregator
 
     public RoutineTrafficAggregator(IConnectionMultiplexer redis) => _redis = redis;
 
-    public async Task RecordAsync(Guid tenantId, string routeTemplate, int statusCode, DateTimeOffset timestamp, CancellationToken ct = default)
+    public async Task RecordAsync(Guid tenantId, string routeTemplate, int statusCode, DateTimeOffset timestamp, CancellationToken cancellationToken = default)
     {
         if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(routeTemplate)) return;
-        ct.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
         var minute = TruncateToMinute(timestamp);
         var minuteToken = minute.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
         var statusClass = $"{statusCode / 100}xx";
@@ -33,15 +32,15 @@ public sealed class RoutineTrafficAggregator
         await db.SortedSetRemoveRangeByScoreAsync(indexKey, double.NegativeInfinity, cutoff).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<RoutineTrafficAggregate>> GetRecentAsync(Guid tenantId, DateTimeOffset now, CancellationToken ct = default)
+    public async Task<IReadOnlyList<TrafficAggregateItem>> GetRecentAsync(Guid tenantId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
-        if (tenantId == Guid.Empty) return Array.Empty<RoutineTrafficAggregate>();
-        ct.ThrowIfCancellationRequested();
+        if (tenantId == Guid.Empty) return Array.Empty<TrafficAggregateItem>();
+        cancellationToken.ThrowIfCancellationRequested();
         var db = _redis.GetDatabase();
         var indexKey = $"traffic:aggregate:index:tenant:{tenantId:N}";
         var minScore = now.ToUniversalTime().AddMinutes(-RetainedMinutes).ToUnixTimeSeconds();
         var buckets = await db.SortedSetRangeByScoreAsync(indexKey, minScore, double.PositiveInfinity).ConfigureAwait(false);
-        var results = new List<RoutineTrafficAggregate>();
+        var results = new List<TrafficAggregateItem>();
         foreach (var bucket in buckets)
         {
             if (!DateTimeOffset.TryParseExact(bucket.ToString(), "yyyyMMddHHmm", CultureInfo.InvariantCulture,
@@ -55,7 +54,7 @@ public sealed class RoutineTrafficAggregator
                 string route;
                 try { route = Encoding.UTF8.GetString(Convert.FromBase64String(field[(separator + 1)..])); }
                 catch (FormatException) { continue; }
-                results.Add(new RoutineTrafficAggregate(minute, route, field[..separator], count));
+                results.Add(new TrafficAggregateItem(minute, route, field[..separator], count));
             }
         }
         return results.OrderByDescending(x => x.MinuteUtc).ThenBy(x => x.RouteTemplate, StringComparer.Ordinal).Take(500).ToArray();

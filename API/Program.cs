@@ -14,9 +14,27 @@ using StackExchange.Redis;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
+var redisConnectionString = builder.Configuration.GetConnectionString("Redis")
+    ?? Environment.GetEnvironmentVariable("ConnectionStrings__Redis")
+    ?? "localhost:6379";
+builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisConnectionString));
 builder.Services.AddControllers();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<SecurityAuditLogger>();
+builder.Services.AddScoped<IAuditSeverityClassifier, AuditSeverityClassifier>();
+builder.Services.AddScoped<ILoginAuditSeverityEnricher, LoginAuditSeverityEnricher>();
+builder.Services.AddScoped<IAuditNotificationQueue, AuditNotificationQueue>();
+builder.Services.AddScoped<IAuditRequestContextResolver, AuditRequestContextResolver>();
+builder.Services.Configure<TrustedClientIpOptions>(options =>
+{
+    builder.Configuration.GetSection("TrustedClientIp").Bind(options);
+    if (builder.Environment.IsDevelopment())
+        options.TrustedLocalProxyCidr ??= "127.0.0.0/8";
+});
+builder.Services.AddSingleton<ITrustedClientIpResolver, TrustedClientIpResolver>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<ITrafficAggregationService, RoutineTrafficAggregator>();
+builder.Services.AddScoped<IThreatLogDashboardService, ThreatLogDashboardService>();
 
 var jwtKey = builder.Configuration["Jwt:Key"] ?? Environment.GetEnvironmentVariable("JWT_KEY") ?? "";
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

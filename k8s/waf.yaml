@@ -30,6 +30,8 @@ spec:
           value: "http://talon-api-service:80"
         - name: PROXY
           value: "1"
+        - name: SET_REAL_IP_FROM
+          value: "10.244.0.0/24,172.21.0.0/16"
         - name: SERVER_NAME
           value: "webshop.talon.test bank.talon.test localhost"
         - name: ModSecRuleEngine

@@ -21,6 +21,13 @@ spec:
         env:
         - name: TenantResolution__AllowHeaderForTesting
           value: "false"
+        - name: TrustedClientIp__SigningKey
+          valueFrom:
+            secretKeyRef:
+              name: talon-client-ip-secret
+              key: TRUSTED_CLIENT_IP_SIGNING_KEY
+        - name: TrustedClientIp__TrustedUiPodCidr
+          value: "10.244.0.0/24"
         - name: TenantResolution__UseProtectedSites
           value: "true"
         - name: Bootstrap__PlatformAdminPassword

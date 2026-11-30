@@ -1,23 +1,23 @@
 using Application.Interfaces;
 using Domain.Entities;
 using Domain.Enums;
-using Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Services;
 
-public class ThreatLogService : IThreatLogService
+public sealed class ThreatLogService : IThreatLogService
 {
-    private readonly SecurityDbContext _context;
-    private readonly GeoIpCountryLookup _geoIp;
-    private readonly Application.Interfaces.ICurrentTenantService _currentTenant;
+    private readonly IThreatLogStore _store;
+    private readonly IThreatRuleEvaluator _ruleEvaluator;
+    private readonly ICountryCodeLookup _countryCodeLookup;
+    private readonly ICurrentTenantService _currentTenant;
 
-    public ThreatLogService(SecurityDbContext context, GeoIpCountryLookup geoIp, Application.Interfaces.ICurrentTenantService currentTenant)
-    {
-        _context = context;
-        _geoIp = geoIp;
-        _currentTenant = currentTenant;
-    }
+    public ThreatLogService(
+        IThreatLogStore store,
+        IThreatRuleEvaluator ruleEvaluator,
+        ICountryCodeLookup countryCodeLookup,
+        ICurrentTenantService currentTenant)
+        => (_store, _ruleEvaluator, _countryCodeLookup, _currentTenant)
+            = (store, ruleEvaluator, countryCodeLookup, currentTenant);
 
     public async Task LogThreatAsync(
         Guid tenantId,
@@ -25,54 +25,30 @@ public class ThreatLogService : IThreatLogService
         string requestPath,
         string attackType,
         SeverityLevel severity,
-        string rawPayload)
+        string rawPayload,
+        CancellationToken cancellationToken = default)
     {
         using var tenantScope = _currentTenant.UseTenant(tenantId);
-        var matchingRules = await _context.AlertRules
-            .Where(rule => rule.TenantId == tenantId && rule.IsEnabled)
-            .ToListAsync();
+        var rules = await _store.GetEnabledRulesAsync(tenantId, cancellationToken);
+        var recipient = _ruleEvaluator.FindNotificationRecipient(rules, attackType, requestPath, sourceIp, severity);
+        var countryCode = _countryCodeLookup.LookupCountryCode(sourceIp);
+        var existingLog = await _store.FindDuplicateAsync(tenantId, sourceIp, requestPath, cancellationToken);
 
-        var matchedRules = matchingRules
-            .Where(rule => rule.Matches(attackType, requestPath, sourceIp, severity))
-            .ToList();
-        var countryCode = _geoIp.LookupCountryCode(sourceIp);
-        var existingLog = await _context.ThreatLogs
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(t => t.SourceIp == sourceIp
-                                   && t.RequestPath == requestPath
-                                   && t.TenantId == tenantId);
-
-        var threatLog = existingLog;
-        if (threatLog is not null)
+        if (existingLog is not null)
         {
-            threatLog.RegisterNewHit();
+            existingLog.RegisterNewHit();
         }
         else
         {
-            threatLog = new ThreatLog(
-                tenantId: tenantId,
-                sourceIp: sourceIp,
-                requestPath: requestPath,
-                attackType: attackType,
-                severity: severity,
-                rawPayload: rawPayload,
-                countryCode: countryCode);
-
-            _context.ThreatLogs.Add(threatLog);
-        }
-
-        if (existingLog is null)
-        {
-            var recipient = matchedRules
-                .Select(rule => rule.NotificationEmail)
-                .FirstOrDefault(email => !string.IsNullOrWhiteSpace(email));
-            if (recipient is not null)
+            var threatLog = new ThreatLog(tenantId, sourceIp, requestPath, attackType, severity, rawPayload, countryCode);
+            _store.AddThreatLog(threatLog);
+            if (!string.IsNullOrWhiteSpace(recipient))
             {
                 var message = $"Threat detected: {attackType} ({severity}) from {sourceIp} at {requestPath}.";
-                _context.Notifications.Add(new Notification(tenantId, recipient, message, threatLog.Id));
+                _store.AddNotification(new Notification(tenantId, recipient, message, threatLog.Id));
             }
         }
 
-        await _context.SaveChangesAsync();
+        await _store.SaveChangesAsync(cancellationToken);
     }
 }

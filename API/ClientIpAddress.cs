@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using API.Services;
 
 namespace API;
 
@@ -7,7 +8,19 @@ public static class ClientIpAddress
 {
     public static string? Get(HttpContext context)
     {
-        var address = context.Connection.RemoteIpAddress;
+        if (context.Items.TryGetValue("VerifiedClientIp", out var verified) && verified is string verifiedIp)
+            return verifiedIp;
+        var resolver = context.RequestServices?.GetService<ITrustedClientIpResolver>();
+        if (resolver is not null && resolver.TryResolve(context, out var trustedClientIp))
+        {
+            context.Items["VerifiedClientIp"] = trustedClientIp;
+            return trustedClientIp;
+        }
+        return Format(context.Connection.RemoteIpAddress);
+    }
+
+    public static string? Format(IPAddress? address)
+    {
         if (address is null) return null;
         return address.IsIPv4MappedToIPv6 ? address.MapToIPv4().ToString() : address.ToString();
     }

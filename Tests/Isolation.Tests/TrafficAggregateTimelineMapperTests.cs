@@ -1,4 +1,5 @@
 using API.Services;
+using Application.Interfaces;
 using Xunit;
 
 namespace Isolation.Tests;
@@ -10,7 +11,7 @@ public sealed class TrafficAggregateTimelineMapperTests
     {
         var tenantId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var minute = new DateTimeOffset(2026, 11, 30, 10, 35, 0, TimeSpan.Zero);
-        var source = new[] { new RoutineTrafficAggregate(minute, "/api/tenants", "2xx", 12) };
+        var source = new[] { new TrafficAggregateItem(minute, "/api/tenants", "2xx", 12) };
 
         var row = Assert.Single(TrafficAggregateTimelineMapper.Map(tenantId, source));
 
@@ -32,8 +33,8 @@ public sealed class TrafficAggregateTimelineMapperTests
         var newer = older.AddMinutes(5);
         var source = new[]
         {
-            new RoutineTrafficAggregate(older, "/api/tenants", "2xx", 2),
-            new RoutineTrafficAggregate(newer, "/api/tenants", "2xx", 4)
+            new TrafficAggregateItem(older, "/api/tenants", "2xx", 2),
+            new TrafficAggregateItem(newer, "/api/tenants", "2xx", 4)
         };
 
         var filtered = Assert.Single(TrafficAggregateTimelineMapper.Map(tenantA, source, older.AddMinutes(1).UtcDateTime));

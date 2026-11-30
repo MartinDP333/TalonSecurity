@@ -2,6 +2,10 @@
 @implements IDisposable
 @inject UI.Services.TalonApiClient Api
 @inject NavigationManager Navigation
+@inject IHttpContextAccessor HttpContextAccessor
+@inject UI.Services.ClientIpCircuitState ClientIp
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
 
 <nav class="navbar navbar-dark bg-dark">
     <div class="container">
@@ -94,7 +98,11 @@
     private IReadOnlyList<UI.Services.TalonApiClient.PriorityNotification> alerts = Array.Empty<UI.Services.TalonApiClient.PriorityNotification>();
     private int UnreadAlertCount => alerts.Count(x => !x.IsRead);
 
-    protected override void OnInitialized() => Navigation.LocationChanged += HandleLocationChanged;
+    protected override void OnInitialized()
+    {
+        ClientIp.Capture(HttpContextAccessor.HttpContext);
+        Navigation.LocationChanged += HandleLocationChanged;
+    }
 
     private async void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
     {
@@ -104,10 +112,17 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
-        await RefreshAuthAsync();
-        authReady = true;
-        await InvokeAsync(StateHasChanged);
+        if (!authReady)
+        {
+            await ClientIp.CaptureFromBrowserAsync(JS);
+            await RefreshAuthAsync();
+            authReady = true;
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        if (Api.IsLoggedIn && ClientIp.IpAddress is null)
+            await ClientIp.CaptureFromBrowserAsync(JS);
     }
 
     private async Task RefreshAuthAsync()

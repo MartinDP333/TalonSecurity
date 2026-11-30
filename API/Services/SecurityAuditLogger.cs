@@ -1,114 +1,73 @@
 using Application.Interfaces;
 using Domain.Entities;
-using Domain.Enums;
 using Infrastructure.Persistence;
-using Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace API.Services;
 
 public sealed class SecurityAuditLogger
 {
+    private static readonly Guid SystemTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private readonly SecurityDbContext _db;
     private readonly ICurrentTenantService _tenant;
     private readonly IHttpContextAccessor _http;
     private readonly ILogger<SecurityAuditLogger> _logger;
-    private readonly GeoIpCountryLookup _geoIp;
-    private static readonly Guid SystemTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private readonly ICountryCodeLookup _countryLookup;
+    private readonly IAuditSeverityClassifier _severityClassifier;
+    private readonly ILoginAuditSeverityEnricher _severityEnricher;
+    private readonly IAuditNotificationQueue _notificationQueue;
+    private readonly IAuditRequestContextResolver _requestContextResolver;
 
-    public SecurityAuditLogger(SecurityDbContext db, ICurrentTenantService tenant, IHttpContextAccessor http, ILogger<SecurityAuditLogger> logger, GeoIpCountryLookup geoIp)
-        => (_db, _tenant, _http, _logger, _geoIp) = (db, tenant, http, logger, geoIp);
+    public SecurityAuditLogger(
+        SecurityDbContext db,
+        ICurrentTenantService tenant,
+        IHttpContextAccessor http,
+        ILogger<SecurityAuditLogger> logger,
+        ICountryCodeLookup countryLookup,
+        IAuditSeverityClassifier severityClassifier,
+        ILoginAuditSeverityEnricher severityEnricher,
+        IAuditNotificationQueue notificationQueue,
+        IAuditRequestContextResolver requestContextResolver)
+        => (_db, _tenant, _http, _logger, _countryLookup, _severityClassifier, _severityEnricher, _notificationQueue, _requestContextResolver)
+            = (db, tenant, http, logger, countryLookup, severityClassifier, severityEnricher, notificationQueue, requestContextResolver);
 
-    public async Task WriteAsync(string eventType, string category, string? details = null, int? statusCode = null, string? userName = null, Guid? tenantId = null, CancellationToken ct = default)
+    public async Task WriteAsync(string eventType, string category, string? details = null, int? statusCode = null,
+        string? userName = null, Guid? tenantId = null, CancellationToken ct = default)
     {
         var context = _http.HttpContext;
-        var sourceIp = context?.Items.TryGetValue("VerifiedLoginSourceIp", out var verifiedSourceIp) == true
-            && verifiedSourceIp is string verifiedIp && !string.IsNullOrWhiteSpace(verifiedIp)
-                ? verifiedIp
-                : API.ClientIpAddress.Get(context ?? new DefaultHttpContext());
-        var countryCode = _geoIp.LookupCountryCode(sourceIp);
-        var severity = Classify(eventType, category, statusCode);
-
+        var request = _requestContextResolver.Resolve(context, userName);
+        var countryCode = _countryLookup.LookupCountryCode(request.SourceIp);
         var resolvedTenantId = tenantId ?? _tenant.TenantId ?? SystemTenantId;
-
-        if (eventType == "LoginSuccess" && context?.Items.TryGetValue("AdminLoginVerified", out var adminLogin) == true
-            && adminLogin is true && !string.IsNullOrWhiteSpace(userName) && !string.IsNullOrWhiteSpace(sourceIp))
-        {
-            var isNewTenantUserIp = !await _db.SecurityAuditEvents.IgnoreQueryFilters().AsNoTracking()
-                .AnyAsync(x => x.TenantId == resolvedTenantId
-                    && x.UserName == userName
-                    && x.SourceIp == sourceIp
-                    && x.EventType == "LoginSuccess", ct);
-            if (isNewTenantUserIp)
-            {
-                severity = SeverityLevel.High;
-                details = $"{details}; first successful admin login for this account from this IP in this tenant.";
-            }
-        }
-
-        if (eventType == "LoginFailure" && !string.IsNullOrWhiteSpace(sourceIp))
-        {
-            var cutoff = DateTime.UtcNow.AddMinutes(-15);
-            var previousFailures = await _db.SecurityAuditEvents.IgnoreQueryFilters().CountAsync(
-                x => x.EventType == "LoginFailure" && x.SourceIp == sourceIp && x.OccurredAt >= cutoff,
-                ct);
-            var totalFailures = previousFailures + 1;
-            severity = totalFailures >= 5 ? SeverityLevel.Critical
-                : totalFailures >= 3 ? SeverityLevel.High
-                : SeverityLevel.Medium;
-            details = $"{details}; failed attempts from source IP in last 15m: {totalFailures}";
-        }
+        var resolvedUserName = request.UserName;
+        var adminLoginVerified = request.AdminLoginVerified;
+        var baseSeverity = _severityClassifier.Classify(eventType, category, statusCode);
+        var assessment = await _severityEnricher.EnrichAsync(eventType, resolvedUserName, resolvedTenantId, request.SourceIp,
+            adminLoginVerified, baseSeverity, details, ct);
 
         using var tenantScope = _tenant.UseTenant(resolvedTenantId);
         var audit = new SecurityAuditEvent(
             resolvedTenantId,
-            userName ?? context?.User.FindFirst("sub")?.Value ?? context?.User.Identity?.Name,
+            resolvedUserName,
             eventType,
             category,
-            context?.Request.Method ?? "INTERNAL",
-            context?.Request.Path.Value ?? "",
-            sourceIp,
+            request.HttpMethod,
+            request.RequestPath,
+            request.SourceIp,
             countryCode,
             statusCode,
-            details,
-            severity);
+            assessment.Details,
+            assessment.Severity);
 
         try
         {
             _db.SecurityAuditEvents.Add(audit);
-
-            if (eventType == "LoginSuccess" && severity >= SeverityLevel.High)
-            {
-                var matchingRules = await _db.AlertRules
-                    .Where(rule => rule.TenantId == resolvedTenantId && rule.IsEnabled)
-                    .ToListAsync(ct);
-                var matchingRecipient = matchingRules
-                    .Where(rule => rule.MatchesAudit(eventType, audit.RequestPath, sourceIp ?? string.Empty, severity))
-                    .Select(rule => rule.NotificationEmail)
-                    .FirstOrDefault(email => !string.IsNullOrWhiteSpace(email));
-                if (matchingRecipient is not null)
-                {
-                    _db.Notifications.Add(new Notification(resolvedTenantId, matchingRecipient,
-                        $"High-severity security audit event: {eventType} for admin {audit.UserName ?? "unknown"} from {sourceIp}."));
-                }
-            }
-
+            await _notificationQueue.QueueForAsync(audit, ct);
             await _db.SaveChangesAsync(ct);
         }
-        catch (Exception ex)
+        catch (Exception exception)
         {
-            _logger.LogError(ex, "Unable to save security audit event {EventType}", eventType);
+            _logger.LogError(exception, "Unable to save security audit event {EventType}", eventType);
             _db.Entry(audit).State = EntityState.Detached;
         }
-    }
-
-    private static SeverityLevel Classify(string eventType, string category, int? statusCode)
-    {
-        if (eventType == "LoginFailure") return SeverityLevel.Medium;
-        if (eventType == "AuthorizationFailure") return SeverityLevel.High;
-        if (eventType == "UnhandledException" || statusCode is >= 500) return SeverityLevel.High;
-        if (category == "DatabaseChange" || category == "SensitiveAccess") return SeverityLevel.Low;
-        if (statusCode is >= 400) return SeverityLevel.Medium;
-        return SeverityLevel.Low;
     }
 }
