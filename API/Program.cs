@@ -17,15 +17,6 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddControllers();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<SecurityAuditLogger>();
-builder.Services.AddSingleton<LoginAttemptThrottle>();
-var redisConnection = builder.Configuration.GetConnectionString("Redis") ?? Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379";
-builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
-{
-    var redisOptions = ConfigurationOptions.Parse(redisConnection);
-    redisOptions.AbortOnConnectFail = false;
-    return ConnectionMultiplexer.Connect(redisOptions);
-});
-builder.Services.AddSingleton<RoutineTrafficAggregator>();
 
 var jwtKey = builder.Configuration["Jwt:Key"] ?? Environment.GetEnvironmentVariable("JWT_KEY") ?? "";
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -79,23 +70,13 @@ builder.Services.AddMassTransit(x =>
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
-    var knownWafProxies = builder.Configuration["ForwardedHeaders:KnownProxies"] ?? string.Empty;
-    foreach (var value in knownWafProxies.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        if (System.Net.IPAddress.TryParse(value, out var proxy)) options.KnownProxies.Add(proxy);
-    var knownWafNetworks = builder.Configuration["ForwardedHeaders:KnownIPNetworks"] ?? "10.244.0.0/24";
-    foreach (var value in knownWafNetworks.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-    {
-        var parts = value.Split('/', 2);
-        if (parts.Length == 2 && System.Net.IPAddress.TryParse(parts[0], out var prefix) && int.TryParse(parts[1], out var bits))
-            options.KnownIPNetworks.Add(new System.Net.IPNetwork(prefix, bits));
-    }
+    options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("10.244.0.0/24"));
+    if (builder.Environment.IsDevelopment())
+        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("172.16.0.0/12"));
     options.ForwardLimit = 1;
 });
 
 var app = builder.Build();
-app.UseMiddleware<OriginalRemoteIpMiddleware>();
 app.UseForwardedHeaders();
 app.UseSwagger();
 app.UseSwaggerUI(options =>

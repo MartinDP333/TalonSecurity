@@ -1,5 +1,4 @@
 using Application.Interfaces;
-using API;
 using Microsoft.AspNetCore.Mvc;
 
 namespace API.Controllers;
@@ -15,7 +14,10 @@ public sealed class CartController : ControllerBase
     [HttpPost("add")]
     public IActionResult AddToCart([FromBody] string item)
     {
-        var sourceIp = ClientIpAddress.Get(HttpContext) ?? "Unknown";
+        var forwardedFor = Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        var sourceIp = !string.IsNullOrWhiteSpace(forwardedFor)
+            ? forwardedFor
+            : HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
 
         return Ok(new
         {

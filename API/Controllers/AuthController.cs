@@ -19,10 +19,9 @@ public sealed class AuthController : ControllerBase
     private readonly SecurityAuditLogger _audit;
     private readonly Infrastructure.Persistence.SecurityDbContext _db;
     private readonly IEmailSender _emailSender;
-    private readonly LoginAttemptThrottle _loginThrottle;
 
-    public AuthController(IAuthenticationService authentication, IPlatformAdminService platformAdmin, IProtectedSiteService protectedSites, SecurityAuditLogger audit, Infrastructure.Persistence.SecurityDbContext db, IEmailSender emailSender, LoginAttemptThrottle loginThrottle)
-        => (_authentication, _platformAdmin, _protectedSites, _audit, _db, _emailSender, _loginThrottle) = (authentication, platformAdmin, protectedSites, audit, db, emailSender, loginThrottle);
+    public AuthController(IAuthenticationService authentication, IPlatformAdminService platformAdmin, IProtectedSiteService protectedSites, SecurityAuditLogger audit, Infrastructure.Persistence.SecurityDbContext db, IEmailSender emailSender)
+        => (_authentication, _platformAdmin, _protectedSites, _audit, _db, _emailSender) = (authentication, platformAdmin, protectedSites, audit, db, emailSender);
 
     [HttpPost("users")]
     [Authorize(Roles = "PlatformAdmin")]
@@ -52,9 +51,6 @@ public sealed class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken ct)
     {
-        var throttleResult = await CheckLoginThrottleAsync(request.UserName, ct);
-        if (throttleResult is not null) return throttleResult;
-
         var user = await _authentication.ValidateUserAsync(request.UserName, request.Password, ct);
         if (user is null)
         {
@@ -137,27 +133,10 @@ public sealed class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> AvailableTenants(CredentialsRequest request, CancellationToken ct)
     {
-        var throttleResult = await CheckLoginThrottleAsync(request.UserName, ct);
-        if (throttleResult is not null) return throttleResult;
-
         var user = await _authentication.ValidateUserAsync(request.UserName, request.Password, ct);
         if (user is null) return Unauthorized();
         var membershipSummaries = await _authentication.GetAvailableTenantsAsync(request.UserName, request.Password, ct);
         return Ok(membershipSummaries.Select(x => new { x.TenantId, TenantName = x.TenantName, x.Role, x.Hostname }).ToList());
-    }
-
-    private async Task<IActionResult?> CheckLoginThrottleAsync(string? userName, CancellationToken ct)
-    {
-        var ipAddress = ClientIpAddress.Get(HttpContext);
-        if (_loginThrottle.TryAcquire(userName, ipAddress, DateTimeOffset.UtcNow, out var retryAfter))
-            return null;
-
-        var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
-        Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        await _audit.WriteAsync("LoginThrottled", "Authentication", "Credential endpoint temporarily throttled.",
-            StatusCodes.Status429TooManyRequests, userName, ct: ct);
-        return StatusCode(StatusCodes.Status429TooManyRequests,
-            new { error = "Too many sign-in attempts. Wait briefly and try again.", retryAfterSeconds = seconds });
     }
 
     public sealed record CreateUserRequest(string UserName, string Password, bool IsPlatformAdmin = false, string? Email = null);

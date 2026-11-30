@@ -1,4 +1,4 @@
-﻿apiVersion: apps/v1
+apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: talon-ui
@@ -23,11 +23,6 @@ spec:
         env:
         - name: TalonApi__BaseUrl
           value: "http://talon-waf-service/"
-        - name: TrustedClientIp__SigningKey
-          valueFrom:
-            secretKeyRef:
-              name: talon-secrets
-              key: TRUSTED_CLIENT_IP_SIGNING_KEY
 ---
 apiVersion: v1
 kind: Service
